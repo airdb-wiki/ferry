@@ -38,14 +38,15 @@ ferry/
 ├── docs/                           # 架构与 RFC 设计文档
 ├── proto/                          # 控制面 / Keyless / 防火墙 Protobuf 契约（对标 EdgeCommon）
 ├── crates/
-│   ├── ferry-config/               # 统一声明式 Schema、校验器、ConfigStore (File/etcd/gRPC)、Nginx/Caddy 导入
-│   ├── ferry-core/                 # 共享基础类型、RequestContext、ClientInfo、RingBuffer 实时指标
-│   ├── ferry-transport/            # Listener、ProtocolMux 协议嗅探、TOA/ProxyProtocol、TLS/ACME/Keyless
-│   ├── ferry-plugin/               # HttpPlugin Trait 及内置插件（Auth/RateLimit/Rewrite/Compress/Headers...）
+│   ├── ferry-config/               # 统一声明式 Schema、校验器、ConfigStore (File/etcd/gRPC)、Nginx/BFE/Caddy/GoEdge 导入
+│   ├── ferry-core/                 # 共享基础类型、Tenant、RequestContext、ClientInfo、RingBuffer 实时指标
+│   ├── ferry-expr/                 # 预编译 Condition DSL 表达式引擎与只读上下文变量表（零 ReDoS）
+│   ├── ferry-transport/            # Listener、ProtocolMux 协议嗅探、TOA/ProxyProtocol、TLS/ACME/Ticket轮转/Keyless
+│   ├── ferry-plugin/               # 全周期 HttpPlugin Trait 及内置插件（Auth/RateLimit/Bandwidth/Tag/Mirror/Audit/ICAP/ExtProc...）
 │   ├── ferry-waf/                  # 快路径 IP/GeoIP/频控、CRS 规则引擎、JS/Captcha 挑战与自动封禁联动
 │   ├── ferry-cache/                # L1 内存缓存 + L2 磁盘 KV/Range 分片缓存 + Singleflight 回源合并
-│   ├── ferry-escaper/              # Escaper 抽象：UpstreamPool、Direct、ProxyChain、Route、StaticFS、S3/OSS
-│   ├── ferry-proxy/                # 组装 Pingora/Tokio 运行时、ArcSwap 热重载、Socket Handover 平滑升级
+│   ├── ferry-escaper/              # Escaper 抽象：两级 GSLB/SubCluster/BLACKHOLE、动态DNS、ProxyChain、StaticFS、S3/OSS
+│   ├── ferry-proxy/                # 组装 Pingora/Tokio 运行时、ArcSwap 热重载、Socket Handover 与两阶段优雅排空
 │   ├── ferry-admin-api/            # 管理 REST API、内嵌静态 UI 服务、实时指标查询与路由模拟接口
 │   └── ferry-control-client/       # 集群模式 gRPC 同步客户端与 LKG 本地容灾缓存
 ├── bin/
@@ -64,37 +65,40 @@ ferry/
 坚持 **“先做小而美的单机生产级内核，再横向长出安全/缓存肌肉，最后纵向生长为分布式集群”**，避免一开始就陷入 GoEdge 式的庞大控制面泥潭。
 
 ### Phase 1：MVP — 极速可控的现代反向代理（单机可用）
-- **目标**：跑通 `ferry` 单二进制核心链路，具备替代 Nginx/Caddy 基础反代的能力。
+- **目标**：跑通 `ferry` 单二进制核心链路，具备替代 Nginx/Caddy 基础反代的能力，并同步建立对标 Nginx 的压测基线。
 - **交付项**：
-  - `ferry-config`：TOML 配置解析、强校验、`ferry-ctl test` 预检。
-  - `ferry-transport`：HTTP/1.1 + HTTP/2 + 自动 ACME（HTTP-01 / DNS-01）+ 真实 IP 还原（ProxyProtocol/XFF）。
-  - `ferry-plugin`：插件管线框架 + 核心基础插件（Header 修改、Rewrite/Redirect、基础限流、IP 黑白名单、Gzip/Brotli/Zstd 压缩、Basic/JWT/Forward Auth）。
-  - `ferry-escaper`：`upstream_pool`（负载均衡 + 健康检查）与 `static_fs`。
-  - 运维能力：`ArcSwap` 内存热重载 + Socket Handover 平滑重启。
+  - `ferry-config` & `ferry-expr`：TOML 配置解析、强校验、`ferry-ctl test` 预检、基础 `Tenant`（默认隐式 `default`）与基础 Condition DSL。
+  - `ferry-transport`：HTTP/1.1 + HTTP/2 + 自动 ACME（HTTP-01 / DNS-01）+ `ssl_reject_handshake` + 真实 IP 还原（ProxyProtocol/XFF）+ 全链路超时矩阵。
+  - `ferry-plugin`：全周期插件管线框架（含流式 Body 钩子与 `buffered/streaming` SSE 切换）+ 核心基础插件（Header 修改、Rewrite/Redirect、`limit_conn`/`limit_req`、IP 黑白名单、Gzip/Brotli/Zstd 压缩、Basic/JWT/Forward Auth）。
+  - `ferry-escaper`：`upstream_pool`（SWRR/WLC/一致性 Hash + 主动/被动健康检查 + 动态 DNS 刷新 + 幂等安全重试）与 `static_fs`。
+  - 运维与基线：`ArcSwap` 内存热重载 + Socket Handover 平滑重启（两阶段 `GOAWAY` 排空）+ Nginx 对标 Benchmark 脚本。
 
-### Phase 2：All-in-One 边界体验与安全加固（对标 Gately + Pingap）
-- **目标**：补齐开箱即用的单机网关体验与纵深防护能力。
+### Phase 2：All-in-One 边界体验、安全加固与灰度治理（对标 Gately + Pingap + Nginx/BFE 核心模块）
+- **目标**：补齐开箱即用的单机网关体验、纵深防护与流量治理原语。
 - **交付项**：
   - 单端口协议复用（443 端口分流 HTTPS / SNI Proxy / SSH / 自定义 TCP）。
+  - 流量治理原语：流量染色（`tag`）、异步流量镜像（`mirror`）、自定义错误降级（`on_error`）、连接级下行带宽限速（`limit_rate` / `limit_rate_after`）。
   - `ferry-waf`：快路径规则 + OWASP CRS 规则集支持 + CC 防护 / JS Challenge。
   - `ferry-fw`：独立权限隔离防火墙进程（Unix Socket + `nftables` Named Set 带 TTL 自动过期）。
-  - 内嵌 Web 管理 UI + 15 分钟零依赖实时指标看板 + 路由匹配模拟器。
+  - 内嵌 Web 管理 UI + 15 分钟零依赖实时指标看板 + 路由/Condition 匹配模拟器。
   - 内置认证门户（OIDC / TOTP / Passkey）与基础 DDNS。
 
-### Phase 3：CDN 缓存引擎与多协议出口编排（对标 GoEdge Node + VEY）
-- **目标**：具备高性能 CDN 边缘节点与企业级出口代理能力。
+### Phase 3：CDN 缓存引擎、两级 GSLB 与多协议出口编排（对标 GoEdge Node + VEY + BFE 调度）
+- **目标**：具备高性能 CDN 边缘节点、多机房七层接入网关与企业级出口代理能力。
 - **交付项**：
-  - `ferry-cache`：L1 内存 + L2 磁盘分层缓存、LSM KV 元数据索引、Singleflight 回源合并、Range 大文件分片缓存、Stale-While-Revalidate。
-  - 协议与出口增强：HTTP/3（QUIC）、Linux TOA 支持、TPROXY/SOCKS5、`direct_egress` / `proxy_chain` / `route_escaper` 多跳出口、S3/OSS 对象存储回源。
-  - 高性能异步日志管线（JSON / ClickHouse / Loki）与 Prometheus/OTel 完整遥测。
+  - `ferry-cache`：L1 内存 + L2 磁盘分层缓存、LSM KV 元数据索引、Singleflight 回源合并、Slice/Range 大文件分片缓存、Stale-While-Revalidate。
+  - 高级调度与容灾：两级 `Cluster → SubCluster → Instance` GSLB 权重调度、就近溢出、慢启动（Slow Start）、**`BLACKHOLE` 过载黑洞保护**与 Retry Budget。
+  - 协议与出口增强：HTTP/3（QUIC）、Linux TOA 支持、TPROXY/SOCKS5、`direct_egress` / `proxy_chain` / `route_escaper` 多跳出口、S3/OSS 对象存储回源、本地 TLS Session Ticket 轮转。
+  - 高性能异步日志管线（JSON / ClickHouse / Loki / S3 WORM 防篡改哈希链与 PII 脱敏）与 Prometheus/OTel 完整遥测。
+  - 外置合规审查插件：支持 **gRPC `ExtProc` 双向流**（自研 DLP / AI LLM 护栏）与 **ICAP（RFC 3507 `REQMOD`/`RESPMOD` + Preview 204）**（对接 ClamAV / 商业 DLP），含租户级 `fail_open/fail_closed` 与异步旁路模式（详见 [09. 合规与审计架构设计](09-compliance-and-audit.md)）。
 
-### Phase 4：分布式集群控制面与企业安全卸载（对标 GoEdge Cluster + VEY Keyless）
-- **目标**：支持数百上千节点的集中管控与高安全合规部署。
+### Phase 4：分布式集群控制面与企业安全卸载（对标 GoEdge Cluster + BFE Cluster + VEY Keyless）
+- **目标**：支持多租户、数百上千节点的集中管控与高安全合规部署。
 - **交付项**：
-  - `ferry-control`：基于 Protobuf/gRPC 双向流的增量配置下发、节点心跳监控、全网缓存一键刷新/预热、全网恶意 IP 联动封禁。
+  - `ferry-control`：基于 Protobuf/gRPC 双向流的增量配置下发（租户/路由/GSLB 权重/Ticket Key）、控制面三权分立（RBAC）与操作防篡改审计、节点心跳监控、全网缓存一键刷新/预热、全网恶意 IP 联动封禁。
   - 多云智能 DNS 调度（健康检查自动切换）与集中式 ACME 证书分发。
   - `ferry-keyless`：无私钥边缘 TLS 握手卸载服务。
-  - 配置存储支持 etcd 与关系型数据库（PostgreSQL / MySQL），以及 Nginx / Caddy / GoEdge 配置迁移工具。
+  - 配置存储支持 etcd 与关系型数据库（PostgreSQL / MySQL），以及 Nginx / BFE / Caddy / GoEdge 配置迁移工具。
 
 ---
 
@@ -105,4 +109,4 @@ ferry/
 1. **首选开发语言**：是否按推荐采用 **Rust（Pingora + Tokio）** 作为核心，还是优先用 **Go** 快速迭代？
 2. **首期场景侧重**：Phase 1 更偏重 **轻量单机网关/反代**、**多节点自建 CDN + WAF**，还是 **企业正向/透明安全代理**？
 3. **WAF 引擎路线**：是直接封装/集成 **Coraza（OWASP CRS 原生兼容）**，还是在 Rust 中构建轻量原生规则引擎？
-4. **项目存放位置与初始化**：当前设计文档位于 `/opt/src/github.com/TeaOSLab/ferry`，是否需要初始化为独立 Git 仓库，并开始创建 Phase 1 的代码骨架？
+4. **代码骨架初始化**：文档现已归档至目标仓库 `airdb-wiki/ferry`，确认上述 3 项技术选型后即可开始初始化 Cargo Workspace 与 Phase 1 代码骨架。

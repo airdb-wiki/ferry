@@ -2,8 +2,10 @@
 
 > **渡轮（Ferry）**：下一代高性能、双模态（单机开箱即用 / 分布式集群可扩展）统一边缘网关、CDN 与安全代理平台。
 
-Ferry 融合了四大开源网络基础设施项目的核心设计哲学：
+Ferry 融合了六大开源网络基础设施项目的核心设计哲学（两大工业基石 + 四大现代标杆）：
 
+- **[Nginx](https://nginx.org/)**：严谨的 11 阶段 HTTP 状态机、背压与缓冲/流式切换（Web 与 AI SSE 兼顾）、连接与带宽精细限速（`limit_conn` / `limit_req` / `limit_rate`）、Slice 分片缓存、幂等重试、`mirror` 镜像与 `ssl_reject_handshake`。
+- **[BFE (Baidu Front End)](https://github.com/bfenetworks/bfe)**：超大规模多租户隔离域（`Product/Tenant` + VIP/Host）、两级路由与预编译 `Condition` 表达式引擎、跨机房两级调度（`Cluster → SubCluster` GSLB）与 `BLACKHOLE` 过载黑洞保护、流量染色（Tagging）及多节点 TLS Session Ticket 轮转。
 - **[GoEdge](https://github.com/TeaOSLab)**：分布式 CDN 集群调度、多级缓存引擎、权限隔离系统防火墙（`firewall-server`）与 L4 真实 IP 透传（TOA / Proxy Protocol）。
 - **[VEY](https://github.com/VEY-OSS/vey)**：严谨的 `Listener → Policy/Audit → Escaper` 三段式抽象、多协议代理与链路编排、Keyless TLS 私钥卸载与极致异步性能。
 - **[Pingap](https://github.com/vicanso/pingap)**：基于 Rust / Pingora 的内存安全数据面、有序可组合插件管线、声明式配置与多后端存储、零停机热重载 / Socket 平滑交接、内置轻量观测面板。
@@ -31,12 +33,15 @@ Ferry 融合了四大开源网络基础设施项目的核心设计哲学：
 
 | 编号 | 文档 | 核心内容 |
 | :--- | :--- | :--- |
-| 01 | [参考项目深度拆解与取舍矩阵](docs/01-references-analysis.md) | 拆解 GoEdge、VEY、Pingap、Gately 的架构亮点与短板，明确 Ferry 的融合策略 |
-| 02 | [总体架构设计](docs/02-architecture.md) | 单机/集群双模态拓扑、核心进程拆分、分层职责与端到端流量/控制流 |
-| 03 | [数据面核心设计](docs/03-data-plane-design.md) | 协议复用监听器、Plugin 生命周期管线、Escaper 出口编排、多级缓存与零停机重载 |
-| 04 | [安全与 WAF 架构设计](docs/04-security-and-waf.md) | 规则引擎与 CRS、人机挑战/CC 防护、内置认证网关、Keyless TLS、`ferry-fw` 隔离与 TOA |
-| 05 | [控制面、配置与可观测性设计](docs/05-control-plane-and-config.md) | 统一声明式 Schema、多存储后端、gRPC 增量同步、ACME/DNS 自动化与内嵌 UI/Metrics |
+| 01 | [参考项目深度拆解与取舍矩阵](docs/01-references-analysis.md) | 横向拆解 Nginx、BFE、GoEdge、VEY、Pingap、Gately 六大标杆的架构亮点与短板，明确 Ferry 融合取舍 |
+| 02 | [总体架构设计](docs/02-architecture.md) | 单机/集群双模态拓扑、核心进程拆分、五层正交分层与架构不变量 |
+| 03 | [数据面核心设计](docs/03-data-plane-design.md) | 协议复用监听器、全周期 11 钩子插件管线、Escaper 出口编排、多级缓存与零停机重载 |
+| 04 | [安全与 WAF 架构设计](docs/04-security-and-waf.md) | 租户隔离防护、CRS 规则引擎、人机挑战、内置认证网关、TLS 防扫源/Ticket 轮转/Keyless 与 `ferry-fw` |
+| 05 | [控制面、配置与可观测性设计](docs/05-control-plane-and-config.md) | 统一声明式 Schema、多存储后端、gRPC 增量同步、Nginx/BFE/GoEdge 配置映射与内嵌 UI/Metrics |
 | 06 | [技术栈选型、目录结构与演进路线](docs/06-tech-stack-and-roadmap.md) | Rust/Go 选型权衡、Cargo Workspace 规划与 MVP → 集群化的四阶段路线图 |
+| 07 | [路由、条件引擎与高级流量治理设计](docs/07-traffic-governance-and-routing.md) | BFE 风格多租户（Tenant/VIP）、Condition DSL 表达式、两级 GSLB/SubCluster 与 `BLACKHOLE` 保护、安全重试/染色/镜像 |
+| 08 | [性能工程、背压流控与核心协议规范](docs/08-performance-reliability-and-protocols.md) | Nginx 风格缓冲/SSE 流式切换、全链路超时矩阵、`limit_rate` 带宽整形、动态 DNS、核心协议草案与 Benchmark SLA |
+| 09 | [合规与审计架构设计](docs/09-compliance-and-audit.md) | 留痕/在线审查解耦、PII 脱敏与 WORM 防篡改哈希链、ICAP (RFC 3507) + gRPC ExtProc 双协议外审、控制面三权分立 |
 
 ---
 

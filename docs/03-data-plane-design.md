@@ -32,21 +32,25 @@ Incoming TCP Conn on :443
 
 ---
 
-## 2. 有序可组合的 Plugin 管线（借鉴 Pingap）
+## 2. 全周期钩子与有序可组合 Plugin 管线（融合 Pingap + Nginx 11 阶段 + BFE 9 回调）
 
-彻底告别巨石式请求处理函数。Ferry 将一次 HTTP 请求拆解为 **7 个标准生命周期钩子**：
+彻底告别巨石式请求处理函数。在对比 **Nginx 11 阶段** 与 **BFE 9 回调点** 后，Ferry 将单次连接与 HTTP 请求拆解为 **11 个覆盖连接、请求、流式体、错误降级与日志的完整生命周期钩子**：
 
 ```mermaid
 flowchart LR
-    P1["1. on_early_request\n(IP黑白名单/连接限制)"]
-    P2["2. on_request_filter\n(WAF/认证/限流/重写)"]
-    P3["3. on_cache_lookup\n(缓存键生成/命中判断)"]
-    P4["4. on_upstream_peer\n(路由/负载均衡/Escaper选择)"]
-    P5["5. on_upstream_request\n(回源Header/签名/OSS适配)"]
-    P6["6. on_response_filter\n(响应头/WAF出向/压缩/缓存写)"]
-    P7["7. on_logging\n(访问日志/实时指标/事件上报)"]
+    C1["0a. on_accept\n(L4并发限制/IP黑名单)"]
+    C2["0b. on_tls_handshake\n(SNI拒握/mTLS/Ticket)"]
+    P1["1. on_tenant_resolve\n(Host/VIP->租户/可信IP)"]
+    P2["2. on_request_filter\n(WAF/认证/频控/重写/染色)"]
+    P3["3. on_request_body_chunk\n(流式请求体审查/限大)"]
+    P4["4. on_cache_lookup\n(缓存键/命中/Singleflight)"]
+    P5["5. on_upstream_peer\n(GSLB/SubCluster/Escaper)"]
+    P6["6. on_upstream_request\n(回源Header/签名/Mirror)"]
+    P7["7. on_response_filter\n(响应头/缓冲切换/缓存写)"]
+    P8["8. on_response_body_chunk\n(流式压缩/脱敏/带宽限速)"]
+    P9["9. on_error / on_logging\n(错误降级/日志/实时指标)"]
 
-    P1 --> P2 --> P3 --> P4 --> P5 --> P6 --> P7
+    C1 --> C2 --> P1 --> P2 --> P3 --> P4 --> P5 --> P6 --> P7 --> P8 --> P9
 ```
 
 ### Plugin Trait 抽象示意
@@ -57,8 +61,13 @@ pub trait HttpPlugin: Send + Sync {
     fn name(&self) -> &str;
     fn category(&self) -> &str;
 
-    /// 请求过滤阶段：返回 Continue 继续，ShortCircuit(Response) 直接短路返回（如 WAF 拦截/重定向/静态响应）
+    /// 请求头过滤阶段：返回 Continue 继续，ShortCircuit(Response) 直接短路返回（WAF/认证/重定向/降级）
     async fn on_request_filter(&self, ctx: &mut RequestContext) -> PluginResult {
+        Ok(PluginAction::Continue)
+    }
+
+    /// 流式请求体分片钩子（有界内存，支持大文件流式转发与前置窗口 WAF 检查）
+    async fn on_request_body_chunk(&self, _ctx: &mut RequestContext, _chunk: &mut Bytes, _eos: bool) -> PluginResult {
         Ok(PluginAction::Continue)
     }
 
@@ -70,13 +79,24 @@ pub trait HttpPlugin: Send + Sync {
         Ok(PluginAction::Continue)
     }
 
+    /// 流式响应体分片钩子（支持 SSE 零延迟直通、流式压缩、带宽整形与响应审计）
+    async fn on_response_body_chunk(&self, _ctx: &mut RequestContext, _chunk: &mut Bytes, _eos: bool) -> PluginResult {
+        Ok(PluginAction::Continue)
+    }
+
+    /// 错误拦截与降级（对标 Nginx error_page / BFE 降级）
+    async fn on_error(&self, _ctx: &mut RequestContext, _err: &ProxyError) -> Option<Response> {
+        None
+    }
+
     async fn on_logging(&self, ctx: &RequestContext) {}
 }
 ```
 
 ### 编排规则
-- 每个 `Location`（或 `Server` 全局）通过有序数组声明插件链，例如：`plugins = ["ip_acl", "waf_crs", "rate_limit", "oidc_auth", "cache", "zstd_compress"]`。
-- 支持 **短路响应（Short-Circuit）**：WAF 拦截、认证跳转、缓存命中、静态文件响应均直接结束上游流程，但仍保证进入 `on_response_filter`（可选）与 `on_logging` 钩子，确保审计与指标不遗漏。
+- 每个 `Route`（或 `Tenant` / `Listener` 全局）通过有序数组声明插件链，且任意插件均支持绑定 **Condition DSL 触发条件**（详见 [07. 路由、条件引擎与高级流量治理设计](07-traffic-governance-and-routing.md)），例如：`plugins = ["ip_acl", "waf_crs", "rate_limit", "oidc_auth", "cache", "zstd_compress"]`。
+- 支持 **短路响应（Short-Circuit）**：WAF 拦截、认证跳转、缓存命中、黑洞降级或静态文件响应均直接结束上游流程，但仍保证进入 `on_response_filter`（可选）与 `on_logging` 钩子，确保审计与指标不遗漏。
+- 支持 **Buffered vs Streaming 缓冲切换**：常规 Web/API 默认开启有界缓冲隔离慢客户端，SSE / AI LLM / gRPC Streaming 路由关闭缓冲实现逐块实时 `flush`（详见 [08. 性能工程、背压流控与核心协议规范](08-performance-reliability-and-protocols.md)）。
 - 预留 **Wasm / 脚本扩展插件**：后续以沙箱化 Wasm（替代重量级 V8）承载用户自定义边缘逻辑。
 
 ---
@@ -87,7 +107,7 @@ pub trait HttpPlugin: Send + Sync {
 
 | Escaper 类型 | 职责与典型场景 |
 | :--- | :--- |
-| **`upstream_pool`** | 标准反向代理后端池：支持主备分组、权重轮询、最小连接、一致性 Hash（按 IP/Header/URI）、主动/被动健康检查与连接池复用。 |
+| **`upstream_pool`** | 标准反向代理后端池（升级为 **两级 Cluster → SubCluster → Instance**）：支持跨机房 GSLB 权重与就近溢出、**`BLACKHOLE` 过载保护**、慢启动、异常驱逐、动态 DNS 定期刷新、幂等安全重试（带 Retry Budget）与精细连接池复用（详见 [07](07-traffic-governance-and-routing.md) 与 [08](08-performance-reliability-and-protocols.md)）。 |
 | **`direct_egress`** | 正向/透明代理直连出口：支持指定出口网卡、多出口 IP 轮询/绑定、Happy Eyeballs IPv4/IPv6 优先策略与自定义 DNS 解析器。 |
 | **`proxy_chain`** | 代理级联出口：通过上级 HTTP CONNECT / SOCKS5 / QUIC / TLS 隧道转发流量，支持多跳链式路由。 |
 | **`route_escaper`** | 动态路由选择器：基于目标域名后缀、CIDR、GeoIP、请求头或认证用户标签，将流量分发至不同的子 Escaper。 |

@@ -26,9 +26,9 @@ TLS 密钥安全    ── 自动 ACME (RSA+ECDSA 双证书) + 可选 ferry-keyl
 
 ### 2.1 两级检测架构（兼顾性能与检出率）
 1. **快路径过滤层（微秒级）**：
-   - IP / CIDR 黑白名单（支持全局、集群、站点多级继承与临时封禁 TTL）。
-   - GeoIP / ASN 地域封锁、Referer 防盗链、User-Agent / 已知扫描器快速匹配。
-   - 基于滑动窗口 / 令牌桶的精细化限流（维度可组合：IP、Path、Header、Cookie、认证用户）。
+   - **租户隔离的可信代理与 IP 名单（借鉴 BFE `mod_trust_clientip` / `mod_block`）**：不同 `Tenant` 可配置各自独立的 `trusted_proxies` 与 IP/CIDR 黑白名单（支持全局、租户、路由多级继承与临时封禁 TTL），防止单业务线配置错误影响全局。
+   - GeoIP / ASN 地域封锁、Referer 防盗链、User-Agent / 已知扫描器快速匹配，以及基于 **Condition DSL** 的自定义零 ReDoS 拦截规则。
+   - 多维精细流控：并发连接数（`limit_conn`）、滑动窗口/令牌桶频控（`limit_req` + burst/nodelay）与连接级下行限速（`limit_rate`）。
 2. **深度规则引擎层（兼容 OWASP CRS 生态）**：
    - 借鉴 Gately 引入 Coraza / OWASP CRS v4 的思路，在架构上将 WAF 规则抽象为 **规则组 → 规则集 → 检查点（Checkpoints）→ 动作（Actions）**。
    - **规则兼容性**：支持直接加载标准 **SecLang / OWASP CRS** 规则集（可通过 Rust 原生规则引擎或独立引擎适配），同时提供对普通用户友好的可视化规则配置（类似 GoEdge 的 Checkpoints 风格：SQLi、XSS、路径穿越、RCE、敏感文件探测）。
@@ -73,11 +73,20 @@ GoEdge 将防火墙操作从 `EdgeNode` 拆分为独立的 `firewall-server` 是
 
 ---
 
-## 5. TLS 自动化与 Keyless 私钥卸载（借鉴 VEY + Pingap）
+## 5. TLS 自动化、防扫源、会话轮转与 Keyless 私钥卸载（融合 VEY + Pingap + Nginx + BFE）
 
 1. **自动化证书生命周期**：
    - 内置 ACME 客户端（支持 Let's Encrypt / ZeroSSL / 自定义私有 CA），同时支持 **HTTP-01**（与数据面无缝协作响应 challenge）与 **DNS-01**（支持通配符证书）。
    - 支持 **RSA + ECDSA 双证书并存**（根据客户端握手套件自动择优），自动更新 OCSP Stapling，避免证书过期事故。
-2. **可选 Keyless TLS（`ferry-keyless`）**：
+2. **防扫源握手拒绝与集群 Session Ticket 轮转（借鉴 Nginx + BFE）**：
+   - 支持 **`ssl_reject_handshake`** 策略：对未匹配合法 SNI 或裸 IP 探测的连接直接拒绝握手，不暴露默认证书资产。
+   - 支持 **TLS Session Ticket Key 自动轮转**（集群模式由 `ferry-control` 统一安全分发），确保多节点跨机器重连的高会话复用率与前向安全（详见 [08. 性能工程、背压流控与核心协议规范](08-performance-reliability-and-protocols.md)）。
+3. **可选 Keyless TLS（`ferry-keyless`）**：
    - 在公有云边缘节点或不可信机房部署 CDN 时，边缘节点**不落盘任何私钥**。
    - 仅保留证书链公钥；当 TLS 握手需要私钥签名（ServerKeyExchange / CertificateVerify）时，边缘节点通过 mTLS 加密通道将摘要发送至中心机房的 `ferry-keyless` 完成签名，兼顾边缘加速性能与核心资产合规。
+
+---
+
+## 6. 合规留痕与外置内容审查（DLP / AV / AI 护栏）
+
+针对等保 2.0、金融防泄密（DLP）、病毒扫描与 AI 内容安全合规，Ferry 将轻量的**访问/操作留痕脱敏**内置为 `audit_log` Module，而将重型**在线内容审查**进程外隔离，并通过统一插件同时支持 **ICAP（RFC 3507，兼容商业 DLP/ClamAV）** 与 **gRPC `ExtProc` 双向流（适配自研风控与 AI SSE 实时护栏）**，完整架构与协议规范详见 [09. 合规与审计架构设计](09-compliance-and-audit.md)。
