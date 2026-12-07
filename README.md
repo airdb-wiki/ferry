@@ -42,9 +42,11 @@ Ferry 融合了六大开源网络基础设施项目的核心设计哲学（两�
 | 07 | [路由、条件引擎与高级流量治理设计](docs/07-traffic-governance-and-routing.md) | BFE 风格多租户（Tenant/VIP）、Condition DSL 表达式、两级 GSLB/SubCluster 与 `BLACKHOLE` 保护、安全重试/染色/镜像 |
 | 08 | [性能工程、背压流控与核心协议规范](docs/08-performance-reliability-and-protocols.md) | Nginx 风格缓冲/SSE 流式切换、全链路超时矩阵、`limit_rate` 带宽整形、动态 DNS、核心协议草案与 Benchmark SLA |
 | 09 | [合规与审计架构设计](docs/09-compliance-and-audit.md) | 留痕/在线审查解耦、PII 脱敏与 WORM 防篡改哈希链、ICAP (RFC 3507) + gRPC ExtProc 双协议外审、控制面三权分立 |
+| 10 | [Ingress / Egress 双域对称架构与 `ferry-policy` 设计](docs/10-ingress-egress-and-policy-architecture.md) | `ferry-ingress`/`ferry-upstream` 与 `ferry-egress`/`ferry-escaper` 双域拆分、`ferry-policy` 纯泛型索引引擎、`ferry-ratelimit` 与双页面 Dashboard |
+| 11 | [品牌视觉与 AGW 图标设计规范](docs/11-brand-and-icon-design.md) | AGW（Agent Gateway · Agent Going Well）默认 `favicon.svg` 的设计寓意、配色 Token 与工程引用规范 |
 
 ---
 
 ## 当前状态
 
-目前处于 **架构设计与 RFC 文档阶段**。完成文档评审并确认技术栈与首期边界后，将按 [演进路线图](docs/06-tech-stack-and-roadmap.md) 启动 Phase 1（MVP）代码骨架建设。
+Phase 1（MVP）核心代码骨架已在 `/opt/src/github.com/TeaOSLab/ferry` 完成落地，已跑通 `ferry-ingress`（+ `ferry-upstream`）、`ferry-egress`（+ `ferry-escaper` + 反 SSRF）、`ferry-ratelimit`、Condition DSL、`ArcSwap` 热重载、双页面 Dashboard 与 Docker Compose（`airdb/rustbox` 双架构静态构建）。接下来将按演进路线落地 `ferry-policy` 高性能索引引擎并推进 Phase 2–4。

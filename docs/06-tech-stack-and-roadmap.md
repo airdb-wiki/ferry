@@ -38,17 +38,21 @@ ferry/
 ├── docs/                           # 架构与 RFC 设计文档
 ├── proto/                          # 控制面 / Keyless / 防火墙 Protobuf 契约（对标 EdgeCommon）
 ├── crates/
-│   ├── ferry-config/               # 统一声明式 Schema、校验器、ConfigStore (File/etcd/gRPC)、Nginx/BFE/Caddy/GoEdge 导入
-│   ├── ferry-core/                 # 共享基础类型、Tenant、RequestContext、ClientInfo、RingBuffer 实时指标
-│   ├── ferry-expr/                 # 预编译 Condition DSL 表达式引擎与只读上下文变量表（零 ReDoS）
+│   ├── ferry-core/                 # 共享基础类型、TrafficDirection (Ingress/Egress)、RequestContext、RingBuffer 实时指标
+│   ├── ferry-expr/                 # 预编译 Condition DSL 表达式引擎与只读上下文变量表（req.*/dst.*/零 ReDoS）
+│   ├── ferry-policy/               # 纯泛型高性能索引与策略引擎（DomainMatcher Trie / PathRouter Radix / CidrMatcher / MatchTrace）
+│   ├── ferry-config/               # 统一声明式 [ingress.*]/[egress.*] Schema、校验器、ConfigStore、迁移导入
+│   ├── ferry-ratelimit/            # 独立限流与带宽整形引擎（TokenBucket / GCRA / SlidingWindow / RAII ConnLimiter / BandwidthLimiter）
 │   ├── ferry-transport/            # Listener、ProtocolMux 协议嗅探、TOA/ProxyProtocol、TLS/ACME/Ticket轮转/Keyless
-│   ├── ferry-plugin/               # 全周期 HttpPlugin Trait 及内置插件（Auth/RateLimit/Bandwidth/Tag/Mirror/Audit/ICAP/ExtProc...）
-│   ├── ferry-waf/                  # 快路径 IP/GeoIP/频控、CRS 规则引擎、JS/Captcha 挑战与自动封禁联动
-│   ├── ferry-cache/                # L1 内存缓存 + L2 磁盘 KV/Range 分片缓存 + Singleflight 回源合并
-│   ├── ferry-escaper/              # Escaper 抽象：两级 GSLB/SubCluster/BLACKHOLE、动态DNS、ProxyChain、StaticFS、S3/OSS
-│   ├── ferry-proxy/                # 组装 Pingora/Tokio 运行时、ArcSwap 热重载、Socket Handover 与两阶段优雅排空
-│   ├── ferry-admin-api/            # 管理 REST API、内嵌静态 UI 服务、实时指标查询与路由模拟接口
-│   └── ferry-control-client/       # 集群模式 gRPC 同步客户端与 LKG 本地容灾缓存
+│   ├── ferry-plugin/               # 全周期 HttpPlugin Trait 及内置插件（Auth/RateLimit/Headers/Rewrite/Tag/Audit/ICAP/ExtProc...）
+│   ├── ferry-upstream/             # 入站回源域：两级 GSLB/SubCluster/BLACKHOLE、动态DNS、StaticFS、DirectResponse、S3/OSS
+│   ├── ferry-ingress/              # 入站引擎域：IngressServer + Tenant/Route 路由 + 插件管线 + 缓冲/SSE 流式 + Mirror（依赖 ferry-upstream）
+│   ├── ferry-escaper/              # 出站逃逸域：EgressEscaper（Direct bind_ip / ProxyChain 多跳级联 / Deny）+ 反 SSRF DNS 校验
+│   ├── ferry-egress/               # 出站引擎域：EgressServer + HTTP CONNECT / 正向代理 + Proxy-Auth + 目标域名 ACL（依赖 ferry-escaper）
+│   ├── ferry-waf/                  # 快路径 IP/GeoIP/频控、CRS 规则引擎、JS/Captcha 挑战与自动封禁联动（Phase 2）
+│   ├── ferry-cache/                # L1 内存缓存 + L2 磁盘 KV/Range 分片缓存 + Singleflight 回源合并（Phase 3）
+│   ├── ferry-proxy/                # 统一薄组装层：FerryEngine（双域 ArcSwap 热重载）+ 内嵌双页面 Dashboard (/ingress & /egress)
+│   └── ferry-control-client/       # 集群模式 gRPC 同步客户端与 LKG 本地容灾缓存（Phase 4）
 ├── bin/
 │   ├── ferry/                      # 主入口（单机模式 & 边缘节点模式统一二进制）
 │   ├── ferry-fw/                   # 权限隔离防火墙守护进程（nftables / firewalld）
