@@ -1,0 +1,9 @@
+{
+  "title": "Ferry Docs",
+  "description": "渡轮（Ferry）：下一代高性能、双模态统一边缘网关、CDN 与安全代理平台",
+  "base": "/ferry/",
+  "github": "https://github.com/airdb-wiki/ferry",
+  "lang": "zh-CN",
+  "localeLabel": "简体中文",
+  "docsDir": "docs"
+}
