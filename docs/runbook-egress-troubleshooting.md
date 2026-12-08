@@ -1,0 +1,133 @@
+# Egress 链路排障手册（Runbook）
+
+> **适用范围**：`ferry-egress`（HTTP `CONNECT` 加密隧道 / Plain HTTP 正向代理 / Proxy-Auth / 多维出网策略）与 `ferry-escaper`（`Direct` + `bind_ip` / `ProxyChain` 多跳级联 / `Deny` / DNS 解析与 Anti-SSRF）及 `ferry-audit`（出站流量与字节统计），覆盖单跳与多层 Egress 级联场景。
+> **关联架构文档**：[13-observability-and-tracing-design.md](13-observability-and-tracing-design.md)
+
+---
+
+## 1. 30 秒黄金分诊清单（先看这 4 步再猜原因）
+
+Egress 排障最忌直接猜“是不是防火墙挡了”。按以下 4 步快速定责：
+
+```bash
+# 1) 查看 Egress 监听、策略、Escaper 配置概况
+curl -s http://127.0.0.1:9090/api/egress | jq
+
+# 2) 查看 Egress 实时请求量、Anti-SSRF 拦截计数与最近失败事件
+curl -s http://127.0.0.1:9090/api/metrics/realtime | jq '{egress_requests, egress_ssrf_blocked, recent_egress_events: [.recent_events[] | select(.direction=="egress")][0:5]}'
+
+# 3) 零侵入策略模拟（无需发真实外网流量，直接看策略跳过原因与 Anti-SSRF 判定）
+curl -s -X POST http://127.0.0.1:9090/api/egress/simulate \
+  -H 'Content-Type: application/json' \
+  -d '{"dst_host":"ifconfig.io","dst_port":443,"client_ip":"10.0.1.5","country":"CN","auth_user":"alice","groups":["engineering"]}' | jq
+
+# 4) 最小化复现（用 -v 同时看 CONNECT 握手响应码与 Proxy-Status）
+curl -v -x http://127.0.0.1:3128 http://ifconfig.io
+curl -v -x http://127.0.0.1:3128 https://ifconfig.io
+# IPv6 字面量目标注意加方括号并加单引号防 shell 展开：
+curl -v -g -x http://127.0.0.1:3128 'http://[2606:4700:4700::1111]/'
+```
+
+> [!TIP]
+> 也可以直接打开内嵌 Dashboard **`http://<node>:9090/egress`**，使用右侧 **Egress Policy & Anti-SSRF Simulator** 一键测试任意域名、IPv4、IPv6 或 `169.254.169.254` 云元数据 SSRF。
+
+---
+
+## 2. 按响应码 / 现象速查排障矩阵
+
+### 2.1 返回 `407 Proxy Authentication Required`（`EGR_AUTH_407`）
+
+- **根因**：`[egress.listeners.*]` 开启了 `require_auth = true`，但客户端未传 `Proxy-Authorization: Basic ...` 或账密不匹配。
+- **排查**：
+  1. 复现时带凭据测试：`curl -v -x http://user:pass@127.0.0.1:3128 https://ifconfig.io`；
+  2. 若配置使用了 `env://...` 或 `file://...` 密钥引用，确认进程环境变量或密钥文件无多余尾随空格/权限问题。
+
+---
+
+### 2.2 返回 `403 Forbidden`（最高频！4 种截然不同的根因）
+
+`403` 必须通过响应正文 / `Proxy-Status` / `/api/egress/simulate` 精确区分以下 4 类：
+
+| 子类 (`reason_code`) | 典型报错特征 | 排查与处置 |
+| :--- | :--- | :--- |
+| **① 命中黑名单** (`EGR_POLICY_DENY_DOMAIN`) | `target host '...' denied by egress policy '...'` | 检查该策略及更高优先级策略的 `deny_domains`（`deny_domains` 始终先于 `allow_domains` 评估） |
+| **② 未命中任何允许策略** (`EGR_POLICY_NO_MATCH`) | `egress target 'host:port' is not allowed by any policy` | 调用 `POST /api/egress/simulate` 查看 `trace[]`：<br/>- `domain_not_in_allowlist`：将域名加入 `allow_domains`（`*.foo.com` 同时匹配根域与子域；设为 `["*"]` 或省略则放通任意 IPv4/IPv6/域名）<br/>- `port_not_allowed`：检查 `allow_ports`（设为空 `[]` 则不限端口）<br/>- `country_mismatch` / `user_mismatch` / `group_mismatch` / `condition_false`：核对客户端 IP 的 Geo 映射、`user_groups` 及 Condition DSL |
+| **③ 触发反 SSRF 保护** (`EGR_SSRF_PRIVATE_IP`) | `anti-SSRF blocked private/metadata target IP ...` 或 `blocked resolved private/metadata IP ...` | **最容易踩坑**：即使目标写的是合法域名，只要其 DNS 解析结果包含环回（`127/8`、`::1`）、私网（`10/8`、`172.16/12`、`192.168/16`、`fc00::/7`）、CGNAT（`100.64/10`）或云元数据（`169.254.169.254`），都会被硬阻断并递增 `ferry_egress_ssrf_blocked_total`。<br/>**安全确认**：先确认不是内网 SSRF 攻击或内网 Split-DNS 误指；仅在明确需要代理内网服务时，对指定内部策略单独设置 `block_private_ips = false` |
+| **④ 显式拒绝 Escaper** (`EGR_ESCAPER_DENY`) | 命中的策略指向了 `type = "deny"` 的 Escaper | 调整策略优先级或更换为 `direct` / `proxy_chain` Escaper |
+
+---
+
+### 2.3 返回 `400 Bad Request`（`EGR_BAD_TARGET`）
+
+- **根因**：无法从请求 URI 或 `Host` 头解析出合法的 `host:port`。
+- **排查**：
+  1. 若直接向代理端口发了相对路径请求（如 `curl http://127.0.0.1:3128/test` 而非 `-x` 代理模式）且缺少有效 `Host` 头，会报 400；
+  2. 访问 IPv6 地址必须带标准方括号（如 `http://[2606:4700:4700::1111]:80/` 或 `CONNECT [2606:4700:4700::1111]:443`）。
+
+---
+
+### 2.4 返回 `502 Bad Gateway` / `504 Gateway Timeout`（出网建连失败）
+
+按 `Direct` 与 `ProxyChain` 两种 Escaper 分类定位：
+
+1. **DNS 解析失败（`EGR_DNS_FAILED` / `502`）**：
+   - 报错包含 `DNS resolution failed` 或 `DNS returned no addresses`。
+   - 检查代理节点/容器内 `/etc/resolv.conf`、上游 DNS 可达性，以及目标是否只有 IPv6 AAAA 记录但宿主机无 IPv6 路由。
+2. **`Direct` 出口直连失败或超时（`EGR_DIAL_CONNECT_ERR` / `EGR_DIAL_TIMEOUT`）**：
+   - 核对出口安全组/防火墙是否放通目标端口；
+   - 若配置了多 IP 出口池 `bind_ip`，确认该 IP 确实绑定在当前宿主机网卡上，且 IPv4/IPv6 地址族与目标匹配（不能用 IPv4 `bind_ip` 去连 IPv6 目标）。
+3. **`ProxyChain` 父级代理拒绝或超时（`EGR_CHAIN_PARENT_REJECT` / `EGR_DIAL_TIMEOUT`）**：
+   - 报错包含 `parent proxy connect failed` → 本节点到 `proxy_addr` 网络不通或端口未监听；
+   - 报错包含 `parent proxy rejected CONNECT with HTTP 407/403` → 检查 `ProxyChain` 的 `username`/`password` 凭据，或检查父级代理的策略白名单。
+
+---
+
+### 2.5 `CONNECT 200` 建连成功，但传输中断 / 疑似异常外泄
+
+1. **长连接或 AI/大模型流式请求中途断连**：
+   - 核对 `[egress.listeners.*]` 的 `idle_timeout_secs`（默认 30s，长耗时流式响应如 AI 推理可适当调大至 `120`~`300`）；
+   - 多跳场景下对比 E1 与 E2 的断开原因 `close_reason`（`client_eof` / `upstream_eof` / `idle_timeout` / `tcp_reset`），迅速判断是谁先断的。
+2. **排查失陷主机数据外泄 / C2 异常外联（安全/护网实战）**：
+   ```bash
+   # 查看按目标域名、出口通道、用户、国家聚合的出站次数与上行/下行字节数（重点盯 bytes_in/bytes_out 突增）
+   curl -s http://127.0.0.1:9090/api/audit/stats | jq '{egress_departures, egress_bytes_in, egress_bytes_out, egress_by_target, egress_by_user, egress_by_country}'
+
+   # 查看最近带 WORM 哈希链的出站审计明细分录
+   curl -s http://127.0.0.1:9090/api/audit/recent | jq '[.[] | select(.stage=="egress_departure")][0:10]'
+   ```
+
+---
+
+## 3. 多层 Egress（`ProxyChain` 多跳）级联排障
+
+典型拓扑：`容器 → E1 内网出口 (corp-bj) --[ProxyChain]--> E2 出海/DMZ 出口 (dmz-hk) → 目标站点`
+
+1. **`CONNECT` 握手阶段（100% 明文可追踪）**：
+   - `curl -v` 直接观察返回头中的 **`Proxy-Status`** 列表，快速分辨死在 E1 还是 E2：
+     ```http
+     Proxy-Status: ferry-dmz-hk; error=destination_ip_prohibited; details="EGR_SSRF_PRIVATE_IP",
+                   ferry-corp-bj; received-status=403
+     ```
+   - 遇到 `508 Loop Detected`（`EGR_PROXY_LOOP`）：检查 `X-Ferry-Via` 是否出现 `E1 → E2 → E1` 环路配置。
+2. **`CONNECT 200` 之后的端到端 TLS 隧道**：
+   - 隧道内为端到端密文，中间层不解密；排障依赖握手阶段共享的 **`trace_id` / `X-Request-Id`** 关联 E1 与 E2 的隧道生命周期统计（`tunnel_duration_ms`、`bytes_in/out`、`close_reason`）。
+3. **跨节点一键拼装多跳瀑布树**（按 `docs/13` 观测工具链）：
+   ```bash
+   ferry-ctl trace <trace_id_or_request_id> \
+     --admins http://corp-bj:9090,http://dmz-hk:9090
+   ```
+
+---
+
+## 4. 应急止血与高频操作速查
+
+```bash
+# 1) 紧急封堵高危外联域名（红蓝对抗/发现 C2 回连）：
+#    在对应 [egress.policies.*] 中将恶意域名加入 deny_domains，保存后 2s 内自动无损热重载生效
+
+# 2) 配置修改后先做静态预检再重载
+ferry -c /etc/ferry/ferry.toml --test
+
+# 3) 验证 Egress Anti-SSRF 云元数据防护是否处于生效状态（预期 403 PASS）
+ferry-ctl drill --egress-addr 127.0.0.1:3128 --ingress-addr 127.0.0.1:8080 --skip-honeypot
+```

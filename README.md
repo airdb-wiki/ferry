@@ -44,6 +44,15 @@ Ferry 融合了六大开源网络基础设施项目的核心设计哲学（两�
 | 09 | [合规与审计架构设计](docs/09-compliance-and-audit.md) | 留痕/在线审查解耦、PII 脱敏与 WORM 防篡改哈希链、ICAP (RFC 3507) + gRPC ExtProc 双协议外审、控制面三权分立 |
 | 10 | [Ingress / Egress 双域对称架构与 `ferry-policy` 设计](docs/10-ingress-egress-and-policy-architecture.md) | `ferry-ingress`/`ferry-upstream` 与 `ferry-egress`/`ferry-escaper` 双域拆分、`ferry-policy` 纯泛型索引引擎、`ferry-ratelimit` 与双页面 Dashboard |
 | 11 | [品牌视觉与 AGW 图标设计规范](docs/11-brand-and-icon-design.md) | AGW（Agent Gateway · Agent Going Well）默认 `favicon.svg` 的设计寓意、配色 Token 与工程引用规范 |
+| 12 | [红蓝对抗与攻防演练架构设计](docs/12-red-blue-exercise-design.md) | 四级战时态势一键切换（`SecurityPosture`）、欺骗蜜罐与焦油坑（Honeypot/Tarpit）、Egress 出口杀伤链阻断与 `ferry-ctl drill` 紫军自检 |
+| 13 | [全链路可观测性与深度排障架构设计](docs/13-observability-and-tracing-design.md) | Ingress/Egress 统一黑匣子（`FlightRecorder`）、多层级联追踪与防环路、RFC 9209 `Proxy-Status` / W3C `Server-Timing`、X 光透视、受控 Live Tap 与 `ferry-ctl trace/probe/tap/doctor` |
+
+### 运维排障手册（Runbooks）
+
+| 域 | 手册 | 覆盖场景 |
+| :--- | :--- | :--- |
+| Ingress | [Ingress 链路排障手册](docs/runbook-ingress-troubleshooting.md) | 404 路由未命中、403 WAF/ACL/ICAP 拦截、429 限流/挑战、502/503/504 上游与 BLACKHOLE、SSE 缓冲卡顿、蜜罐误触与多层 Ingress 级联排障 |
+| Egress | [Egress 链路排障手册](docs/runbook-egress-troubleshooting.md) | 407 代理鉴权、403 策略/域名/端口/反 SSRF 拦截、IPv6 字面量、502/504 DNS 与 `ProxyChain` 父代理故障、外泄审计统计与多层 Egress 隧道排障 |
 
 ---
 
