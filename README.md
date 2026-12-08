@@ -53,6 +53,7 @@ Ferry 融合了六大开源网络基础设施项目的核心设计哲学（两�
 | :--- | :--- | :--- |
 | Ingress | [Ingress 链路排障手册](docs/runbook-ingress-troubleshooting.md) | 404 路由未命中、403 WAF/ACL/ICAP 拦截、429 限流/挑战、502/503/504 上游与 BLACKHOLE、SSE 缓冲卡顿、蜜罐误触与多层 Ingress 级联排障 |
 | Egress | [Egress 链路排障手册](docs/runbook-egress-troubleshooting.md) | 407 代理鉴权、403 策略/域名/端口/反 SSRF 拦截、IPv6 字面量、502/504 DNS 与 `ProxyChain` 父代理故障、外泄审计统计与多层 Egress 隧道排障 |
+| 双域通用 | [`Server-Timing` 与黑匣子耗时拆账排障指南](docs/runbook-trace-and-timing-analysis.md) | 五段式耗时拆账法、HTTP/HTTPS `CONNECT` X 光染色实操、真实 `Server-Timing` 逐项解读、各阶段飙升根因速查表、多跳专线 RTT 计算与三种可视化看图方式 |
 
 ---
 

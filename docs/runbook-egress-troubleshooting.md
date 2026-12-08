@@ -111,7 +111,7 @@ curl -v -g -x http://127.0.0.1:3128 'http://[2606:4700:4700::1111]/'
    - 遇到 `508 Loop Detected`（`EGR_PROXY_LOOP`）：检查 `X-Ferry-Via` 是否出现 `E1 → E2 → E1` 环路配置。
 2. **`CONNECT 200` 之后的端到端 TLS 隧道**：
    - 隧道内为端到端密文，中间层不解密；排障依赖握手阶段共享的 **`trace_id` / `X-Request-Id`** 关联 E1 与 E2 的隧道生命周期统计（`tunnel_duration_ms`、`bytes_in/out`、`close_reason`）。
-3. **跨节点一键拼装多跳瀑布树**（按 `docs/13` 观测工具链）：
+3. **跨节点一键拼装多跳瀑布树**（完整多级 `Proxy-Status` 三种形态解读与跨跳专线 RTT 减法拆账详见 [runbook-trace-and-timing-analysis.md 第 5 节](runbook-trace-and-timing-analysis.md)）：
    ```bash
    ferry-ctl trace <trace_id_or_request_id> \
      --admins http://corp-bj:9090,http://dmz-hk:9090
