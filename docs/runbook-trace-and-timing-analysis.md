@@ -103,7 +103,7 @@ curl -v -x http://127.0.0.1:3128 --proxy-header "X-Ferry-Trace: 1" \
 | `cache_lookup` | Ingress | 缓存层等待时间长 | 高并发冷启动命中了 `Singleflight` 回源合并（`COALESCED_HIT`），Follower 正在等待唯一 Leader 从上游拉回数据 |
 | `audit_upstream` | Ingress | 入源合规审查慢 | 外部 `ICAP REQMOD` 服务器处理慢或连接超时（检查 `[audit.icap] timeout_ms` 与 `/api/audit/stats` 的 `ingress_icap_errors`） |
 | `dns_resolve` | Egress | 代理节点 DNS 解析慢（如 `1000ms`~`5000ms`） | ① 容器 `/etc/resolv.conf` 首台 nameserver 不可达导致超时重传；<br/>② 内网 CoreDNS 负载高；<br/>③ 双栈环境下 IPv6 AAAA 记录查询超时 |
-| `escaper_dial` | Egress | 出网 TCP 握手慢 | ① 出口带宽打满丢包触发 TCP SYN 重传（常表现为 `1000ms` / `3000ms` 台阶值）；<br/>② 目标防火墙丢包；<br/>③ 若为 `ProxyChain` 模式，则是**连父级代理 + 父级代理 `CONNECT` 目标**耗时高 |
+| `escaper_dial` | Egress | 出网 TCP 握手慢（注：若命中 `HttpKeepAlivePool` 连接池复用则显示 `0.00ms` 且详情标注 `reused=true`） | ① 出口带宽打满丢包触发 TCP SYN 重传（常表现为 `1000ms` / `3000ms` 台阶值）；<br/>② 目标防火墙丢包；<br/>③ 若为 `ProxyChain` 模式，则是**连父级代理 + 父级代理 `CONNECT` 目标**耗时高 |
 | `upstream_attempt#1` + `attempt#2` | Ingress | 发生了上游失败重试 | 第一个后端实例建连超时或返回 502/503，网关自动重试了第二个实例（打开黑匣子查看 `attempts[]` 即可找到故障实例 IP 并摘除） |
 | `upstream_ttfb` / `http_forward` | 双域 | TCP 连上很快，但**对端迟迟不吐数据** | 上游业务服务 DB 慢查询/线程池满/GC 停顿，或外部第三方 API / CDN `DYNAMIC` 回源慢 |
 | `response_transfer` | Ingress | 首字节很快，但**读完整个响应体很慢** | ① 响应体体积大或开启了 `limit_rate_bytes` 下行带宽限速；<br/>② **AI / SSE 流式接口误配了 `buffering = "buffered"`**，网关被迫等整个流结束才一次性返回（改为 `"streaming"` 即解） |
@@ -218,8 +218,21 @@ ferry-ctl trace --admin 127.0.0.1:9090
 ferry-ctl trace 6f99d2a0-df30-4ed0-89bf-54bf4e602975 --admin 127.0.0.1:9090
 
 # 多层 Ingress / 多层 Egress 场景：并行拉取多台网关并按 hop 自动拼成一棵嵌套瀑布树
-ferry-ctl trace <trace_id> --admins http://corp-bj:9090,http://dmz-hk:9090
+ferry-ctl trace <trace_id> --admins http://corp-bj:9090,http://dmz-hk:9090 --admin-token "$FERRY_ADMIN_TOKEN"
+
+# 公网安全 X 光诊断：签发带时效校验的 HMAC-SHA256 X-Ferry-Trace 令牌
+ferry-ctl trace-token --secret "env://FERRY_TRACE_SECRET"
 ```
 
-### 方式三：浏览器 DevTools 原生渲染
+### 方式三：`ferry-ctl tap` 零常态开销实时流式抓包（无需业务改 Header）
+当线上客户端无法手工注入 `X-Ferry-Trace` 头时，可直接从控制面开启带 TTL 自动过期的实时 NDJSON 旁路抓包（无订阅时 0 内存分配，且临时 `2xx` 抓包流水不会挤占 500 条异常环形黑匣子）：
+```bash
+# 实时抓取线上经过 Egress 访问 ifconfig.io 的全部请求及各阶段毫秒耗时（30 秒自动停流）
+ferry-ctl tap --admin 127.0.0.1:9090 --direction egress --host ifconfig.io --ttl-secs 30
+
+# 查看全站标准化 ING_*/EGR_* 原因码汇总排行
+curl -s http://127.0.0.1:9090/api/traces/summary | jq .
+```
+
+### 方式四：浏览器 DevTools 原生渲染
 对于前端网页或接口请求，打开 Chrome / Edge **开发者工具 (F12) → Network → 点击对应请求 → Timing 标签页**，滑到最底部 `Server Timing` 区域，浏览器会自动把 Ferry 返回的每一段耗时渲染成标准彩色进度条。

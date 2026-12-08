@@ -45,7 +45,9 @@ Ferry 融合了六大开源网络基础设施项目的核心设计哲学（两�
 | 10 | [Ingress / Egress 双域对称架构与 `ferry-policy` 设计](docs/10-ingress-egress-and-policy-architecture.md) | `ferry-ingress`/`ferry-upstream` 与 `ferry-egress`/`ferry-escaper` 双域拆分、`ferry-policy` 纯泛型索引引擎、`ferry-ratelimit` 与双页面 Dashboard |
 | 11 | [品牌视觉与 AGW 图标设计规范](docs/11-brand-and-icon-design.md) | AGW（Agent Gateway · Agent Going Well）默认 `favicon.svg` 的设计寓意、配色 Token 与工程引用规范 |
 | 12 | [红蓝对抗与攻防演练架构设计](docs/12-red-blue-exercise-design.md) | 四级战时态势一键切换（`SecurityPosture`）、欺骗蜜罐与焦油坑（Honeypot/Tarpit）、Egress 出口杀伤链阻断与 `ferry-ctl drill` 紫军自检 |
-| 13 | [全链路可观测性与深度排障架构设计](docs/13-observability-and-tracing-design.md) | Ingress/Egress 统一黑匣子（`FlightRecorder`）、多层级联追踪与防环路、RFC 9209 `Proxy-Status` / W3C `Server-Timing`、X 光透视、受控 Live Tap 与 `ferry-ctl trace/probe/tap/doctor` |
+| 13 | [全链路可观测性与深度排障架构设计](docs/13-observability-and-tracing-design.md) | Ingress/Egress 统一黑匣子（`FlightRecorder`）、多层级联追踪与防环路、RFC 9209 `Proxy-Status` / W3C `Server-Timing`、X 光透视、受控 Live Tap 与 `ferry-ctl trace/trace-token/tap` |
+| 14 | [AI Agent 网关架构设计：Prompt DLP、TPM/RPM 配额与多模型 Failover](docs/14-ai-agent-gateway-dlp-and-failover.md) | 出境敏感数据防泄漏（Luhn/Mod11-2 数学校验 + 原位脱敏 + `ferry-audit` WORM 哈希链）、双桶 Token 回冲限流与跨厂商优先级自动 Failover |
+| 15 | [生产级运行时增强：连接池、控制面 RBAC、Shadow Diff、WebSocket、L4 与动态压缩](docs/15-production-runtime-rbac-l4-and-mirror.md) | `HttpKeepAlivePool` 连接池、`:9090` 四角色最小权限 RBAC、`ferry-mirror` 主影异步比对、WebSocket `101 Upgrade`、L4 TCP/UDP 流代理与 `Zstd`/`Brotli`/`Gzip` 压缩 |
 
 ### 运维排障手册（Runbooks）
 
@@ -59,4 +61,7 @@ Ferry 融合了六大开源网络基础设施项目的核心设计哲学（两�
 
 ## 当前状态
 
-Phase 1（MVP）核心代码骨架已在 `/opt/src/github.com/TeaOSLab/ferry` 完成落地，已跑通 `ferry-ingress`（+ `ferry-upstream`）、`ferry-egress`（+ `ferry-escaper` + 反 SSRF）、`ferry-ratelimit`、Condition DSL、`ArcSwap` 热重载、双页面 Dashboard 与 Docker Compose（`airdb/rustbox` 双架构静态构建）。接下来将按演进路线落地 `ferry-policy` 高性能索引引擎并推进 Phase 2–4。
+代码仓库 `/opt/src/github.com/TeaOSLab/ferry` 已演进至 **`v0.1.0-beta.2`（17 Crates + 3 Binaries：`ferry`、`ferry-ctl`、`ferry-fw`）**，已完成落地：
+- **双域对称与四层统一数据面**：`ferry-ingress`（HTTP/1.1、HTTP/2、Rustls SNI、WebSocket `101 Upgrade`）+ `ferry-upstream`（两级 GSLB / `BLACKHOLE` / `priority_failover`）、`ferry-egress` + `ferry-escaper`（`HTTP CONNECT` / 明文 HTTP / IPv6 / 反 SSRF / 多跳 `ProxyChain`）、L4 TCP/UDP 透明流代理（`[streams.*]` + `PROXY protocol v1`）、共享 LIFO `HttpKeepAlivePool` 连接池以及 `Zstd`/`Brotli`/`Gzip` 动态压缩。
+- **AI Agent 安全、红蓝对抗与合规审计**：`ferry-waf` 评分引擎、4 级战时安全态势（`SecurityPosture` 0ms 原子切换）、欺骗蜜罐与焦油坑（`HoneypotPlugin`）、`ferry-ctl drill` 紫军自检、Prompt / 敏感数据出境 DLP（`block`/`mask`/`audit_only` 联动 `ferry-audit` SHA-256 WORM 哈希链与 ICAP）及双桶 TPM/RPM Token 回冲限流。
+- **全链路可观测、流量镜像与生产控制面**：`ferry-trace`（500 条环形 `FlightRecorder`、`Safe`/`Verbose` RFC 9209 `Proxy-Status`、W3C `Server-Timing`、`ferry-ctl trace / trace-token / tap` 实时流式抓包）、`ferry-mirror`（多目标流量镜像与零延迟异步 Shadow Diff）、内嵌三视图 Dashboard（`:9090` + 四角色 RBAC）、GitHub Actions CI 与 `airdb/rustbox` 双架构静态 musl 容器部署。
