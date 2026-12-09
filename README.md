@@ -49,6 +49,7 @@ Ferry 融合了六大开源网络基础设施项目的核心设计哲学（两�
 | 14 | [AI Agent 网关架构设计：Prompt DLP、TPM/RPM 配额与多模型 Failover](docs/14-ai-agent-gateway-dlp-and-failover.md) | 出境敏感数据防泄漏（Luhn/Mod11-2 数学校验 + 原位脱敏 + `ferry-audit` WORM 哈希链）、双桶 Token 回冲限流与跨厂商优先级自动 Failover |
 | 15 | [生产级运行时增强：连接池、控制面 RBAC、Shadow Diff、WebSocket、L4 与动态压缩](docs/15-production-runtime-rbac-l4-and-mirror.md) | `HttpKeepAlivePool` 连接池、`:9090` 四角色最小权限 RBAC、`ferry-mirror` 主影异步比对、WebSocket `101 Upgrade`、L4 TCP/UDP 流代理与 `Zstd`/`Brotli`/`Gzip` 压缩 |
 | 16 | [长连接治理与 `ferry-conn` 架构设计（单节点 5 万级基线）](docs/16-long-connection-and-ferry-conn-design.md) | 50K 甜点位选型、`SocketTuner` 保活、四级水位 `ConnAdmission`、`DashMap` 实时连接表与秒级踢流、`ManagedRelay`（WebSocket/SSE/CONNECT/L4）及 `DrainCoordinator` 优雅排空 |
+| 17 | [多维流量与设备指纹治理架构设计（`crates/ferry-fingerprint`）](docs/17-traffic-and-device-fingerprinting-design.md) | `PrefixedStream` 零拷贝 `ClientHello` 嗅探（Ingress TLS + Egress `CONNECT` 零解密）、`JA3`/`JA4`/`JA4H`、UA/TLS 伪装与域前置检测、`fp.*` DSL 与按 `JA4` 限流 |
 
 ### 运维排障手册（Runbooks）
 
