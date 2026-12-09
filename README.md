@@ -51,6 +51,7 @@ Ferry 融合了六大开源网络基础设施项目的核心设计哲学（两�
 | 16 | [长连接治理与 `ferry-conn` 架构设计（单节点 5 万级基线）](docs/16-long-connection-and-ferry-conn-design.md) | 50K 甜点位选型、`SocketTuner` 保活、四级水位 `ConnAdmission`、`DashMap` 实时连接表与秒级踢流、`ManagedRelay`（WebSocket/SSE/CONNECT/L4）及 `DrainCoordinator` 优雅排空 |
 | 17 | [多维流量与设备指纹治理架构设计（`crates/ferry-fingerprint`）](docs/17-traffic-and-device-fingerprinting-design.md) | `PrefixedStream` 零拷贝 `ClientHello` 嗅探（Ingress TLS + Egress `CONNECT` 零解密）、`JA3`/`JA4`/`JA4H`、UA/TLS 伪装与域前置检测、`fp.*` DSL 与按 `JA4` 限流 |
 | 18 | [`crates/ferry-tls` 统一 TLS、本地 PKI、双向 mTLS 与 HTTPS 回源治理架构设计](docs/18-zero-config-tls-and-local-ca-design.md) | 独立 `ferry-tls` Crate：纯 Rust `ring` ECDSA P-256 本地 Root CA 与动态按需 SNI、X.509 到期盘点与 Prometheus 预警、入站/出站 mTLS、`scheme = "https"` 加密回源与 `ferry-ctl cert` 四板斧 |
+| 19 | [终端与全栈出站治理架构设计：SOCKS5 多协议复用、本机进程归属识别与按域名 Selective MITM DLP](docs/19-workstation-egress-socks5-process-and-mitm-dlp.md) | `:1080` SOCKS5 与 `protocol = "auto"` 单端口多协议嗅探、macOS `libproc`/Linux `/proc` + 32-PID MRU 本机进程归属（`Cursor(4182)`/`proc.*` DSL）、Apple 硬豁免按域名 Selective MITM 与 AI Prompt DLP 原位脱敏 |
 
 ### 运维排障手册（Runbooks）
 
