@@ -230,12 +230,12 @@ pub enum DomainTraceDetail {
     Proxy-Status: ferry; error=destination_ip_prohibited; details="EGR_SSRF_PRIVATE_IP (req-01J9X8K2M4)"
     ```
 - **已鉴权 X 光透视模式（Level `1`~`3` · `Verbose` 模式）**：
-  - **正常 `200 OK` 亦显式附带 `next-hop="..."`**（一眼识别命中了 `direct:health_ok`、`cache:HIT`、`static_fs:...` 还是具体上游实例 `172.28.0.11:8080`）：
+  - **正常 `200 OK` 亦显式附带 `next-hop="..."`**（一眼识别命中了 `direct:ping`、`cache:HIT`、`static_fs:...` 还是具体上游实例 `172.28.0.11:8080`）：
     ```http
     HTTP/1.1 200 OK
     X-Request-Id: f9d7b3e3-abe9-408d-982b-d3a2411857ca
     X-Trace-Id: 4bf92f3577b34da6a3ce929d0e0e4736
-    Proxy-Status: ferry-docker-edge; next-hop="direct:health_ok"; received-status=200
+    Proxy-Status: ferry-docker-edge; next-hop="direct:ping"; received-status=200
     ```
   - **异常响应**：完整保留多跳链路、真实 `node_id`、`next-hop` 与详细死因：
     ```http
@@ -278,7 +278,7 @@ pub enum DomainTraceDetail {
 | **`0`**<br/>*(默认公网)* | 未携带、`0`/`false`、或非信任公网 IP 明文头被拒 | • **正常 `2xx`/`3xx`**：仅 `x-request-id`（零拓扑泄露）<br/>• **异常 `>= 400`**：`x-request-id` + 脱敏 `Safe` `proxy-status` | 生产日常公网流量，彻底隐藏内部节点名、子集群与路由结构 |
 | **`1`**<br/>*(耗时与跳点)* | `X-Ferry-Trace: 1`（或 `true`）<br/>签名：`ts=<ts>;sig=<hex>` | 仅 **4 个精简标准头**（+ 录制进 `FlightRecorder`）：<br/>• `x-request-id`<br/>• **`x-trace-id`**（32 位全局关联 Trace ID）<br/>• **`proxy-status`**（`Verbose`，含 `200 OK` 下的 `next-hop="..."`）<br/>• **`server-timing`**（精简 `dur` 耗时，不含 `;desc`） | 日常 90% 耗时拆账、一眼确认多跳级联路径与实际目标 `next-hop` |
 | **`2`**<br/>*(选路与连接池)* | `X-Ferry-Trace: 2`<br/>签名：`lvl=2;ts=<ts>;sig=<hex>` | 包含 **Level `1` 全部**，并新增：<br/>• `server-timing` 各阶段附带 **`;desc="..."` 阶段明细**<br/>• **`x-ferry-diag`** 单行选路/上游/连接池/缓存决策摘要：<br/>  - **Ingress**: `hop=<h> tenant=<t> route=<r> upstream=<u> sub=<s> conn=<reused\|new\|none> tries=<n> cache=<c> mode=<buffered\|streaming> tags=<tags>`<br/>  - **Egress**: `hop=<h> listener=<l> policy=<p> escaper=<e>(<kind>) dst=<host:port> conn=<tunnel\|reused\|new\|none> ssrf=<checked\|bypass>` | 排查命中了哪条路由/策略、哪个 GSLB 子集群、连接池是否复用（`reused` vs `new`）、重试次数与 `buffered`/`streaming` 模式 |
-| **`3`**<br/>*(指纹与规则树)* | `X-Ferry-Trace: 3`（或 `>= 3`）<br/>签名：`lvl=3;ts=<ts>;sig=<hex>` | 包含 **Level `2` 全部**，并新增 2 个深度透视头：<br/>• **`x-ferry-diag-client`**：客户端真实身份与被动指纹摘要 `ip=<real_ip>(<src>) geo=<cc>/<reg> user=<u> fp=<family>(<dev>) ja4=<ja4> ja4h=<ja4h> anom=<anom>`<br/>• **`x-ferry-diag-match`**：逐条路由/策略跳过原因链（如 `canary:skipped(condition_false) -> health:matched`；Egress 额外附带 `\| dns=[...]` 解析 IP 列表） | 排查真实 IP / XFF 还原错误、Geo 识别偏差、`JA4`/`JA4H` 伪装异常、为什么没命中预期高优路由、DNS 解析结果核对 |
+| **`3`**<br/>*(指纹与规则树)* | `X-Ferry-Trace: 3`（或 `>= 3`）<br/>签名：`lvl=3;ts=<ts>;sig=<hex>` | 包含 **Level `2` 全部**，并新增 2 个深度透视头：<br/>• **`x-ferry-diag-client`**：客户端真实身份与被动指纹摘要 `ip=<real_ip>(<src>) geo=<cc>/<reg> user=<u> fp=<family>(<dev>) ja4=<ja4> ja4h=<ja4h> anom=<anom>`<br/>• **`x-ferry-diag-match`**：逐条路由/策略跳过原因链（如 `canary:skipped(condition_false) -> ping:matched`；Egress 额外附带 `\| dns=[...]` 解析 IP 列表） | 排查真实 IP / XFF 还原错误、Geo 识别偏差、`JA4`/`JA4H` 伪装异常、为什么没命中预期高优路由、DNS 解析结果核对 |
 
 ### 5.2 安全触发、防篡改等级签名与零信任跨跳传播
 

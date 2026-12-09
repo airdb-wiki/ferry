@@ -67,16 +67,16 @@ curl -v -x http://127.0.0.1:3128 --proxy-header "X-Ferry-Trace: 2" https://ifcon
 < HTTP/1.1 200 OK
 < x-request-id: f9d7b3e3-abe9-408d-982b-d3a2411857ca
 < x-trace-id: 4bf92f3577b34da6a3ce929d0e0e4736
-< proxy-status: ferry-docker-edge; next-hop="direct:health_ok"; received-status=200
+< proxy-status: ferry-docker-edge; next-hop="direct:ping"; received-status=200
 < server-timing: ferry-docker-edge.client_identity;dur=0.03, ferry-docker-edge.route_match;dur=0.01, ferry-docker-edge.direct_response;dur=0.01, ferry-docker-edge.total;dur=0.06
 
 # ③ Level 2（-H "X-Ferry-Trace: 2"：增加 Server-Timing ;desc 注解与 x-ferry-diag 选路/连接池摘要）
-< x-ferry-diag: hop=1 tenant=commerce route=health upstream=health_ok sub=- conn=none tries=0 cache=BYPASS mode=buffered tags=-
-< server-timing: ferry-docker-edge.client_identity;dur=0.03;desc="ip=172.28.0.1 src=Direct country=-", ferry-docker-edge.route_match;dur=0.01;desc="health -> health_ok", ferry-docker-edge.direct_response;dur=0.01;desc="status=200", ferry-docker-edge.total;dur=0.06
+< x-ferry-diag: hop=1 tenant=commerce route=ping upstream=ping sub=- conn=none tries=0 cache=BYPASS mode=buffered tags=-
+< server-timing: ferry-docker-edge.client_identity;dur=0.03;desc="ip=172.28.0.1 src=Direct country=-", ferry-docker-edge.route_match;dur=0.01;desc="ping -> ping", ferry-docker-edge.direct_response;dur=0.01;desc="status=200", ferry-docker-edge.total;dur=0.06
 
 # ④ Level 3（-H "X-Ferry-Trace: 3"：再增加客户端身份/指纹摘要与逐条路由评估轨迹）
 < x-ferry-diag-client: ip=172.28.0.1(direct) geo=-/- user=- fp=curl(cli) ja4=- ja4h=ge11nn030000_... anom=-
-< x-ferry-diag-match: canary_orders:skipped(path_mismatch) -> orders_v1:skipped(path_mismatch) -> health:matched
+< x-ferry-diag-match: canary_orders:skipped(path_mismatch) -> orders_v1:skipped(path_mismatch) -> ping:matched
 ```
 
 ---
