@@ -50,6 +50,7 @@ Ferry 融合了六大开源网络基础设施项目的核心设计哲学（两�
 | 15 | [生产级运行时增强：连接池、控制面 RBAC、Shadow Diff、WebSocket、L4、动态压缩与路径规范化](docs/15-production-runtime-rbac-l4-and-mirror.md) | `HttpKeepAlivePool` 连接池、`:9090` 四角色 RBAC、`ferry-mirror` 主影比对、WebSocket `101 Upgrade`、L4 TCP/UDP 流代理、`Zstd`/`Brotli`/`Gzip` 压缩与 `merge_slashes` 防绕过路径规范化 |
 | 16 | [长连接治理与 `ferry-conn` 架构设计（单节点 5 万级基线）](docs/16-long-connection-and-ferry-conn-design.md) | 50K 甜点位选型、`SocketTuner` 保活、四级水位 `ConnAdmission`、`DashMap` 实时连接表与秒级踢流、`ManagedRelay`（WebSocket/SSE/CONNECT/L4）及 `DrainCoordinator` 优雅排空 |
 | 17 | [多维流量与设备指纹治理架构设计（`crates/ferry-fingerprint`）](docs/17-traffic-and-device-fingerprinting-design.md) | `PrefixedStream` 零拷贝 `ClientHello` 嗅探（Ingress TLS + Egress `CONNECT` 零解密）、`JA3`/`JA4`/`JA4H`、UA/TLS 伪装与域前置检测、`fp.*` DSL 与按 `JA4` 限流 |
+| 18 | [`crates/ferry-tls` 统一 TLS、本地 PKI、双向 mTLS 与 HTTPS 回源治理架构设计](docs/18-zero-config-tls-and-local-ca-design.md) | 独立 `ferry-tls` Crate：纯 Rust `ring` ECDSA P-256 本地 Root CA 与动态按需 SNI、X.509 到期盘点与 Prometheus 预警、入站/出站 mTLS、`scheme = "https"` 加密回源与 `ferry-ctl cert` 四板斧 |
 
 ### 运维排障手册（Runbooks）
 
@@ -63,7 +64,7 @@ Ferry 融合了六大开源网络基础设施项目的核心设计哲学（两�
 
 ## 当前状态
 
-代码仓库 `/opt/src/github.com/TeaOSLab/ferry` 已演进至 **`v0.1.0-beta.2`（19 Crates + 3 Binaries：`ferry`、`ferry-ctl`、`ferry-fw`）**，已完成落地：
-- **双域对称、四层统一数据面与 5 万级长连接底座**：`ferry-ingress`（HTTP/1.1、HTTP/2、Rustls SNI、WebSocket `101 Upgrade`、`merge_slashes` 路径防绕过规范化）+ `ferry-upstream`（两级 GSLB / `BLACKHOLE` / `priority_failover`）、`ferry-egress` + `ferry-escaper`（`HTTP CONNECT` / 明文 HTTP / IPv6 / 反 SSRF / 多跳 `ProxyChain`）、L4 TCP/UDP 透明流代理（`[streams.*]` + `PROXY protocol v1`）、**`ferry-conn` 单节点 5 万级长连接治理引擎**（`SocketTuner` 保活、四级并发准入 + 85% 软水位、`ConnRegistry` 实时在途流量表与 `ferry-ctl conn kill/drain` 精准强杀/优雅摘流）、共享 LIFO `HttpKeepAlivePool` 连接池及 `Zstd`/`Brotli`/`Gzip` 动态压缩。
+代码仓库 `/opt/src/github.com/TeaOSLab/ferry` 已演进至 **`v0.1.0-beta.2`（20 Crates + 3 Binaries：`ferry`、`ferry-ctl`、`ferry-fw`）**，已完成落地：
+- **双域对称、四层统一数据面、独立 `ferry-tls` 与 5 万级长连接底座**：**`ferry-tls` 统一 TLS 与本地 PKI 引擎**（零 `openssl` 依赖自动签发 Local Root CA 与按需 SNI 开启 `:8443` HTTPS、全站证书到期剩余天数盘点、入站/出站双向 mTLS 与 `scheme = "https"` 加密回源）、`ferry-ingress`（HTTP/1.1、HTTP/2、WebSocket `101 Upgrade`、`merge_slashes` 路径防绕过规范化）+ `ferry-upstream`（两级 GSLB / `BLACKHOLE` / `priority_failover`）、`ferry-egress` + `ferry-escaper`（`HTTP CONNECT` / 明文 HTTP / IPv6 / 反 SSRF / 多跳 `ProxyChain`）、L4 TCP/UDP 透明流代理（`[streams.*]` + `PROXY protocol v1`）、**`ferry-conn` 单节点 5 万级长连接治理引擎**（`SocketTuner` 保活、四级并发准入 + 85% 软水位、`ConnRegistry` 实时在途流量表与 `ferry-ctl conn kill/drain` 精准强杀/优雅摘流）、共享 LIFO `HttpKeepAlivePool` 连接池及 `Zstd`/`Brotli`/`Gzip` 动态压缩。
 - **多维流量/设备指纹、AI Agent 安全、红蓝对抗与合规审计**：**`ferry-fingerprint` 被动指纹引擎**（`PrefixedStream` 零拷贝 `ClientHello` `JA3`/`JA4`、Egress `CONNECT` 零解密首包嗅探、HTTP `JA4H`、UA/TLS 伪装与 `421` 域前置阻断、`fp.*` DSL 与按 `JA4` 限流）、`ferry-waf` 评分引擎、4 级战时安全态势（`SecurityPosture` 0ms 原子切换）、欺骗蜜罐与焦油坑（`HoneypotPlugin`）、`ferry-ctl drill` 紫军自检、Prompt / 敏感数据出境 DLP（`block`/`mask`/`audit_only` 联动 `ferry-audit` SHA-256 WORM 哈希链与 ICAP）及双桶 TPM/RPM Token 回冲限流。
 - **全链路可观测、流量镜像与生产控制面**：`ferry-trace`（500 条环形 `FlightRecorder`、`Safe`/`Verbose` RFC 9209 `Proxy-Status`、W3C `Server-Timing`、`ferry-ctl trace / trace-token / tap` 实时流式抓包）、`ferry-mirror`（多目标流量镜像与零延迟异步 Shadow Diff）、内嵌三视图 Dashboard（`:9090` + 四角色 RBAC + `/ping` `pong\n`/`draining\n` 探针）、GitHub Actions CI 与 `airdb/rustbox` 双架构静态 musl 容器部署。
