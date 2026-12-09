@@ -221,60 +221,88 @@ pub enum DomainTraceDetail {
 
 在所有网关生成的错误响应（含 Egress `CONNECT` 拒绝）中自动注入标准 **`Proxy-Status`** 头，并区分**外部安全视图**与**内部详细视图**：
 
-- **默认公网模式（防拓扑泄露）**：
-  ```http
-  HTTP/1.1 403 Forbidden
-  X-Request-Id: req-01J9X8K2M4
-  Proxy-Status: ferry; error=destination_ip_prohibited; details="EGR_SSRF_PRIVATE_IP (req-01J9X8K2M4)"
-  ```
-- **已鉴权 X 光透视模式 / 内网排障模式**：
-  ```http
-  HTTP/1.1 502 Bad Gateway
-  X-Request-Id: req-01J9X8K9P1
-  Proxy-Status: ferry; error=connection_timeout; next-hop="10.20.1.8:8080"; details="ING_UPSTREAM_TIMEOUT: attempt 2/2 after 3001ms"
-  ```
+- **默认公网模式（Level `0` · 防拓扑泄露）**：
+  - 正常 `2xx` / `3xx` 响应：**仅返回 `x-request-id`**，不输出 `Proxy-Status`、`x-powered-by`、`x-served-subcluster` 或空 `x-ferry-tags`，实现零机房/子集群拓扑泄露。
+  - 发生错误或拦截（`>= 400`）：返回脱敏 `Safe` 视图（屏蔽真实 `node_id`、多跳链路与内部 `next-hop`）：
+    ```http
+    HTTP/1.1 403 Forbidden
+    X-Request-Id: req-01J9X8K2M4
+    Proxy-Status: ferry; error=destination_ip_prohibited; details="EGR_SSRF_PRIVATE_IP (req-01J9X8K2M4)"
+    ```
+- **已鉴权 X 光透视模式（Level `1`~`3` · `Verbose` 模式）**：
+  - **正常 `200 OK` 亦显式附带 `next-hop="..."`**（一眼识别命中了 `direct:health_ok`、`cache:HIT`、`static_fs:...` 还是具体上游实例 `172.28.0.11:8080`）：
+    ```http
+    HTTP/1.1 200 OK
+    X-Request-Id: f9d7b3e3-abe9-408d-982b-d3a2411857ca
+    X-Trace-Id: 4bf92f3577b34da6a3ce929d0e0e4736
+    Proxy-Status: ferry-docker-edge; next-hop="direct:health_ok"; received-status=200
+    ```
+  - **异常响应**：完整保留多跳链路、真实 `node_id`、`next-hop` 与详细死因：
+    ```http
+    HTTP/1.1 504 Gateway Timeout
+    X-Request-Id: req-01J9X8K9P1
+    X-Trace-Id: 4bf92f3577b34da6a3ce929d0e0e4736
+    Proxy-Status: ferry-docker-edge; error=connection_timeout; next-hop="10.20.1.8:8080"; details="ING_UPSTREAM_TIMEOUT: attempt 2/2 after 3001ms"
+    ```
 
 ### 4.3 W3C `Server-Timing` 响应头规范
 
-当开启 `server_timing = "on_trace"`（默认，仅 X 光染色请求返回）或 `"always"`（内网测试环境）时，自动按 W3C 规范输出各阶段耗时：
+当开启 X 光染色（`X-Ferry-Trace >= 1`）时，自动按 W3C 规范输出各阶段耗时（入口时钟起点与首阶段严格对齐，保证串行阶段 `sum(stages) <= total`）：
 
-```http
-Server-Timing: route;dur=0.06, waf;dur=0.22, cache;desc="MISS", audit;dur=0.15, dial;dur=1.80, ttfb;dur=41.30, total;dur=44.10
-```
+- **Level `1`（精简计时模式，无冗长 `;desc`，适合日常 `curl -v` 一眼扫读）**：
+  ```http
+  Server-Timing: ferry-edge.client_identity;dur=0.04, ferry-edge.route_match;dur=0.01, ferry-edge.upstream_ttfb;dur=12.40, ferry-edge.total;dur=12.48
+  ```
+- **Level `2` / `3`（附带 `;desc="..."` 阶段决策注解，Chrome DevTools Timing 面板可直接悬停查看）**：
+  ```http
+  Server-Timing: ferry-edge.client_identity;dur=0.04;desc="ip=10.0.1.5 src=Direct country=CN", ferry-edge.route_match;dur=0.01;desc="orders_v1 -> api_pool", ferry-edge.upstream_ttfb;dur=12.40;desc="10.20.1.8:8080 (idc_bj) reused=true -> 200", ferry-edge.total;dur=12.48
+  ```
 
 前端开发或 SRE 直接在 Chrome DevTools → Network → Timing 标签页中即可看到图形化时间轴，**无需登录任何监控系统**。
 
 ### 4.4 W3C `traceparent` 分布式链路串联
 
 - 若上游请求已携带合法 `traceparent: 00-<trace_id>-<parent_id>-<flags>`，Ferry 自动继承 `<trace_id>` 并生成本跳 `<span_id>`，同时透传给 Upstream 后端；
-- 若未携带，则自动生成新的 128-bit `trace_id` 注入到回源请求头，使 **客户端 → Ferry 网关 → 业务微服务** 在 Jaeger / Tempo / Datadog 中天然串成同一棵调用树。
+- 若未携带，则自动生成新的 128-bit `trace_id` 注入到回源请求头（并在 `X-Ferry-Trace >= 1` 的响应头中回显 **`x-trace-id`**），使 **客户端 → 多级 Ferry 网关 → 业务微服务** 在 `ferry-ctl trace <trace_id>` 与 Jaeger / Tempo / Datadog 中天然串成同一棵调用树。
 
 ---
 
-## 5. 单请求“X 光透视模式”（On-Demand Request X-Ray）
+## 5. 单请求“分级 X 光透视模式”（Progressive Tiered `X-Ferry-Trace: 0..3`）
 
-为彻底杜绝“为了查一个偶发 Bug 而把全节点日志改成 DEBUG 导致磁盘打满/延迟飙升”，引入**单请求级按需透视**：
+为彻底杜绝“为了查一个偶发 Bug 而把全节点日志改成 DEBUG”，同时避免“每次加 `X-Ferry-Trace` 都吐出一整屏响应头干扰阅读”，Ferry 采用类似 `ssh -v` / `-vv` / `-vvv` 的 **四级渐进式诊断输出等级（Level `0` → `1` → `2` → `3`）**：**数值越大，透视层级越深**。
 
-### 5.1 安全触发与防滥用机制
+### 5.1 四级响应头渐进矩阵（Level `0` ~ `3`）
 
-外部攻击者绝不允许随意加个头就探测内部路由树。仅满足以下条件之一才激活 X 光模式：
+| 等级 | 触发头（内网信任 CIDR / 公网 HMAC 签名） | 输出的诊断响应头集合 | 核心排障定位目标 |
+| :---: | :--- | :--- | :--- |
+| **`0`**<br/>*(默认公网)* | 未携带、`0`/`false`、或非信任公网 IP 明文头被拒 | • **正常 `2xx`/`3xx`**：仅 `x-request-id`（零拓扑泄露）<br/>• **异常 `>= 400`**：`x-request-id` + 脱敏 `Safe` `proxy-status` | 生产日常公网流量，彻底隐藏内部节点名、子集群与路由结构 |
+| **`1`**<br/>*(耗时与跳点)* | `X-Ferry-Trace: 1`（或 `true`）<br/>签名：`ts=<ts>;sig=<hex>` | 仅 **4 个精简标准头**（+ 录制进 `FlightRecorder`）：<br/>• `x-request-id`<br/>• **`x-trace-id`**（32 位全局关联 Trace ID）<br/>• **`proxy-status`**（`Verbose`，含 `200 OK` 下的 `next-hop="..."`）<br/>• **`server-timing`**（精简 `dur` 耗时，不含 `;desc`） | 日常 90% 耗时拆账、一眼确认多跳级联路径与实际目标 `next-hop` |
+| **`2`**<br/>*(选路与连接池)* | `X-Ferry-Trace: 2`<br/>签名：`lvl=2;ts=<ts>;sig=<hex>` | 包含 **Level `1` 全部**，并新增：<br/>• `server-timing` 各阶段附带 **`;desc="..."` 阶段明细**<br/>• **`x-ferry-diag`** 单行选路/上游/连接池/缓存决策摘要：<br/>  - **Ingress**: `hop=<h> tenant=<t> route=<r> upstream=<u> sub=<s> conn=<reused\|new\|none> tries=<n> cache=<c> mode=<buffered\|streaming> tags=<tags>`<br/>  - **Egress**: `hop=<h> listener=<l> policy=<p> escaper=<e>(<kind>) dst=<host:port> conn=<tunnel\|reused\|new\|none> ssrf=<checked\|bypass>` | 排查命中了哪条路由/策略、哪个 GSLB 子集群、连接池是否复用（`reused` vs `new`）、重试次数与 `buffered`/`streaming` 模式 |
+| **`3`**<br/>*(指纹与规则树)* | `X-Ferry-Trace: 3`（或 `>= 3`）<br/>签名：`lvl=3;ts=<ts>;sig=<hex>` | 包含 **Level `2` 全部**，并新增 2 个深度透视头：<br/>• **`x-ferry-diag-client`**：客户端真实身份与被动指纹摘要 `ip=<real_ip>(<src>) geo=<cc>/<reg> user=<u> fp=<family>(<dev>) ja4=<ja4> ja4h=<ja4h> anom=<anom>`<br/>• **`x-ferry-diag-match`**：逐条路由/策略跳过原因链（如 `canary:skipped(condition_false) -> health:matched`；Egress 额外附带 `\| dns=[...]` 解析 IP 列表） | 排查真实 IP / XFF 还原错误、Geo 识别偏差、`JA4`/`JA4H` 伪装异常、为什么没命中预期高优路由、DNS 解析结果核对 |
 
-1. **HMAC 动态签名染色头（推荐跨公网排障）**：
-   ```http
-   X-Ferry-Trace: ts=1765204500;sig=<hex(HMAC-SHA256(trace_secret, "1765204500"))>
-   ```
-   - 校验时间戳漂移在 `±300s` 内，防止抓包重放；
-   - `ferry-ctl probe` 自动计算并注入该签名头，运维无需手算。
+### 5.2 安全触发、防篡改等级签名与零信任跨跳传播
+
+外部攻击者绝不允许随意加个头就探测内部路由树或篡改诊断等级。仅满足以下条件之一才激活对应等级：
+
+1. **HMAC-SHA256 防篡改等级签名令牌（推荐跨公网排障）**：
+   - Level `1`（向后兼容）：`X-Ferry-Trace: ts=1765204500;sig=<HMAC(secret, "1765204500")>`
+   - Level `2` / `3`（等级纳入 HMAC 原文，杜绝把 `lvl=1` 篡改为 `lvl=3`）：
+     ```http
+     X-Ferry-Trace: lvl=2;ts=1765204500;sig=<hex(HMAC-SHA256(trace_secret, "lvl=2;ts=1765204500"))>
+     ```
+   - 校验时间戳漂移在 `±300s` 内，防止抓包重放；可通过 `ferry-ctl trace-token --level <1|2|3>` 一键签发。
 2. **受信任内网 CIDR 免签快捷头**：
-   - 当 `client.real_ip` 命中 `[observability.trace] trusted_cidrs`（如运维跳板机/办公 VPN 网段）时，仅传 `X-Ferry-Trace: 1` 即可激活。
+   - 当客户端 IP 命中 `trusted_cidrs`（默认环回 + RFC1918/ULA，或 `[observability.trace] trusted_cidrs`）时，直接传 `X-Ferry-Trace: 1`、`2` 或 `3` 即可激活对应等级。
+3. **跨跳透传与未授权剥离保护**：
+   - **已验证请求（`level >= 1`）**：在多层 Ingress 回源与多级 Egress `ProxyChain` `CONNECT` 握手中自动向下一跳透传相同的 `X-Ferry-Trace` 等级（或原始签名令牌），使整条链路协同返回同等级诊断信息。
+   - **未验证请求（`level == 0`）**：边缘首跳在转发前**强制剥离**外部伪造的 `X-Ferry-Trace` 请求头，彻底阻断公网攻击者借内网后跳 `trusted_cidrs` 越权套取拓扑的可能。
 
-### 5.2 激活后的增强采集行为
+### 5.3 激活后的增强采集行为（`level >= 1`）
 
-单条请求激活 X 光模式后，数据面自动执行：
-- 强制走 `match_route_with_trace` / `match_policy_with_trace`，记录**每一条被跳过规则的精确原因**；
-- 响应头注入 `X-Request-Id`、`Server-Timing` 与详细版 `Proxy-Status`；
-- **无条件**（即使返回 `200 OK` 且耗时仅 `2ms`）冻结写入 `FlightRecorder` 黑匣子；
-- 脱敏记录改写前后的请求/响应头 Diff，方便排查 `rewrite` / `headers` 插件副作用。
+任意 `level >= 1` 激活后，数据面自动执行：
+- 强制走 `match_route_with_trace` / `match_policy_with_trace`，在服务端 `FlightRecorder` 黑匣子中完整保留**每一条被跳过规则的精确原因**（无论响应头是 Level `1` 精简输出还是 Level `3` 全量直出，黑匣子均保留完整现场）；
+- 按当前 `level`（`1` / `2` / `3`）渐进注入诊断响应头；
+- **无条件**（即使返回 `200 OK` 且耗时仅 `0.05ms`）冻结写入 `FlightRecorder` 黑匣子，并脱敏记录请求/响应头快照。
 
 ---
 

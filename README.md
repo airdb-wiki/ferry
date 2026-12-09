@@ -47,7 +47,7 @@ Ferry 融合了六大开源网络基础设施项目的核心设计哲学（两�
 | 12 | [红蓝对抗与攻防演练架构设计](docs/12-red-blue-exercise-design.md) | 四级战时态势一键切换（`SecurityPosture`）、欺骗蜜罐与焦油坑（Honeypot/Tarpit）、Egress 出口杀伤链阻断与 `ferry-ctl drill` 紫军自检 |
 | 13 | [全链路可观测性与深度排障架构设计](docs/13-observability-and-tracing-design.md) | Ingress/Egress 统一黑匣子（`FlightRecorder`）、多层级联追踪与防环路、RFC 9209 `Proxy-Status` / W3C `Server-Timing`、X 光透视、受控 Live Tap 与 `ferry-ctl trace/trace-token/tap` |
 | 14 | [AI Agent 网关架构设计：Prompt DLP、TPM/RPM 配额与多模型 Failover](docs/14-ai-agent-gateway-dlp-and-failover.md) | 出境敏感数据防泄漏（Luhn/Mod11-2 数学校验 + 原位脱敏 + `ferry-audit` WORM 哈希链）、双桶 Token 回冲限流与跨厂商优先级自动 Failover |
-| 15 | [生产级运行时增强：连接池、控制面 RBAC、Shadow Diff、WebSocket、L4 与动态压缩](docs/15-production-runtime-rbac-l4-and-mirror.md) | `HttpKeepAlivePool` 连接池、`:9090` 四角色最小权限 RBAC、`ferry-mirror` 主影异步比对、WebSocket `101 Upgrade`、L4 TCP/UDP 流代理与 `Zstd`/`Brotli`/`Gzip` 压缩 |
+| 15 | [生产级运行时增强：连接池、控制面 RBAC、Shadow Diff、WebSocket、L4、动态压缩与路径规范化](docs/15-production-runtime-rbac-l4-and-mirror.md) | `HttpKeepAlivePool` 连接池、`:9090` 四角色 RBAC、`ferry-mirror` 主影比对、WebSocket `101 Upgrade`、L4 TCP/UDP 流代理、`Zstd`/`Brotli`/`Gzip` 压缩与 `merge_slashes` 防绕过路径规范化 |
 | 16 | [长连接治理与 `ferry-conn` 架构设计（单节点 5 万级基线）](docs/16-long-connection-and-ferry-conn-design.md) | 50K 甜点位选型、`SocketTuner` 保活、四级水位 `ConnAdmission`、`DashMap` 实时连接表与秒级踢流、`ManagedRelay`（WebSocket/SSE/CONNECT/L4）及 `DrainCoordinator` 优雅排空 |
 | 17 | [多维流量与设备指纹治理架构设计（`crates/ferry-fingerprint`）](docs/17-traffic-and-device-fingerprinting-design.md) | `PrefixedStream` 零拷贝 `ClientHello` 嗅探（Ingress TLS + Egress `CONNECT` 零解密）、`JA3`/`JA4`/`JA4H`、UA/TLS 伪装与域前置检测、`fp.*` DSL 与按 `JA4` 限流 |
 
@@ -55,7 +55,7 @@ Ferry 融合了六大开源网络基础设施项目的核心设计哲学（两�
 
 | 域 | 手册 | 覆盖场景 |
 | :--- | :--- | :--- |
-| Ingress | [Ingress 链路排障手册](docs/runbook-ingress-troubleshooting.md) | 404 路由未命中、403 WAF/ACL/ICAP 拦截、429 限流/挑战、502/503/504 上游与 BLACKHOLE、SSE 缓冲卡顿、蜜罐误触与多层 Ingress 级联排障 |
+| Ingress | [Ingress 链路排障手册](docs/runbook-ingress-troubleshooting.md) | 400 非法路径、403 WAF/ACL/DLP/指纹拦截、404 路由未命中、421 域前置、429 限流/TPM/挑战、502/503/504 上游/连接上限/摘流与多层 Ingress 级联排障 |
 | Egress | [Egress 链路排障手册](docs/runbook-egress-troubleshooting.md) | 407 代理鉴权、403 策略/域名/端口/反 SSRF 拦截、IPv6 字面量、502/504 DNS 与 `ProxyChain` 父代理故障、外泄审计统计与多层 Egress 隧道排障 |
 | 双域通用 | [`Server-Timing` 与黑匣子耗时拆账排障指南](docs/runbook-trace-and-timing-analysis.md) | 五段式耗时拆账法、HTTP/HTTPS `CONNECT` X 光染色实操、真实 `Server-Timing` 逐项解读、各阶段飙升根因速查表、多跳专线 RTT 计算与三种可视化看图方式 |
 
@@ -63,7 +63,7 @@ Ferry 融合了六大开源网络基础设施项目的核心设计哲学（两�
 
 ## 当前状态
 
-代码仓库 `/opt/src/github.com/TeaOSLab/ferry` 已演进至 **`v0.1.0-beta.2`（17 Crates + 3 Binaries：`ferry`、`ferry-ctl`、`ferry-fw`）**，已完成落地：
-- **双域对称与四层统一数据面**：`ferry-ingress`（HTTP/1.1、HTTP/2、Rustls SNI、WebSocket `101 Upgrade`）+ `ferry-upstream`（两级 GSLB / `BLACKHOLE` / `priority_failover`）、`ferry-egress` + `ferry-escaper`（`HTTP CONNECT` / 明文 HTTP / IPv6 / 反 SSRF / 多跳 `ProxyChain`）、L4 TCP/UDP 透明流代理（`[streams.*]` + `PROXY protocol v1`）、共享 LIFO `HttpKeepAlivePool` 连接池以及 `Zstd`/`Brotli`/`Gzip` 动态压缩。
-- **AI Agent 安全、红蓝对抗与合规审计**：`ferry-waf` 评分引擎、4 级战时安全态势（`SecurityPosture` 0ms 原子切换）、欺骗蜜罐与焦油坑（`HoneypotPlugin`）、`ferry-ctl drill` 紫军自检、Prompt / 敏感数据出境 DLP（`block`/`mask`/`audit_only` 联动 `ferry-audit` SHA-256 WORM 哈希链与 ICAP）及双桶 TPM/RPM Token 回冲限流。
-- **全链路可观测、流量镜像与生产控制面**：`ferry-trace`（500 条环形 `FlightRecorder`、`Safe`/`Verbose` RFC 9209 `Proxy-Status`、W3C `Server-Timing`、`ferry-ctl trace / trace-token / tap` 实时流式抓包）、`ferry-mirror`（多目标流量镜像与零延迟异步 Shadow Diff）、内嵌三视图 Dashboard（`:9090` + 四角色 RBAC）、GitHub Actions CI 与 `airdb/rustbox` 双架构静态 musl 容器部署。
+代码仓库 `/opt/src/github.com/TeaOSLab/ferry` 已演进至 **`v0.1.0-beta.2`（19 Crates + 3 Binaries：`ferry`、`ferry-ctl`、`ferry-fw`）**，已完成落地：
+- **双域对称、四层统一数据面与 5 万级长连接底座**：`ferry-ingress`（HTTP/1.1、HTTP/2、Rustls SNI、WebSocket `101 Upgrade`、`merge_slashes` 路径防绕过规范化）+ `ferry-upstream`（两级 GSLB / `BLACKHOLE` / `priority_failover`）、`ferry-egress` + `ferry-escaper`（`HTTP CONNECT` / 明文 HTTP / IPv6 / 反 SSRF / 多跳 `ProxyChain`）、L4 TCP/UDP 透明流代理（`[streams.*]` + `PROXY protocol v1`）、**`ferry-conn` 单节点 5 万级长连接治理引擎**（`SocketTuner` 保活、四级并发准入 + 85% 软水位、`ConnRegistry` 实时在途流量表与 `ferry-ctl conn kill/drain` 精准强杀/优雅摘流）、共享 LIFO `HttpKeepAlivePool` 连接池及 `Zstd`/`Brotli`/`Gzip` 动态压缩。
+- **多维流量/设备指纹、AI Agent 安全、红蓝对抗与合规审计**：**`ferry-fingerprint` 被动指纹引擎**（`PrefixedStream` 零拷贝 `ClientHello` `JA3`/`JA4`、Egress `CONNECT` 零解密首包嗅探、HTTP `JA4H`、UA/TLS 伪装与 `421` 域前置阻断、`fp.*` DSL 与按 `JA4` 限流）、`ferry-waf` 评分引擎、4 级战时安全态势（`SecurityPosture` 0ms 原子切换）、欺骗蜜罐与焦油坑（`HoneypotPlugin`）、`ferry-ctl drill` 紫军自检、Prompt / 敏感数据出境 DLP（`block`/`mask`/`audit_only` 联动 `ferry-audit` SHA-256 WORM 哈希链与 ICAP）及双桶 TPM/RPM Token 回冲限流。
+- **全链路可观测、流量镜像与生产控制面**：`ferry-trace`（500 条环形 `FlightRecorder`、`Safe`/`Verbose` RFC 9209 `Proxy-Status`、W3C `Server-Timing`、`ferry-ctl trace / trace-token / tap` 实时流式抓包）、`ferry-mirror`（多目标流量镜像与零延迟异步 Shadow Diff）、内嵌三视图 Dashboard（`:9090` + 四角色 RBAC + `/ping` `pong\n`/`draining\n` 探针）、GitHub Actions CI 与 `airdb/rustbox` 双架构静态 musl 容器部署。

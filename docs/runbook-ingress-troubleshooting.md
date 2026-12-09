@@ -58,38 +58,52 @@ curl -sv http://127.0.0.1:8080/v1/orders -H "Host: api.example.com"
 
 ---
 
-### 2.2 返回 `403 Forbidden`（安全插件 / WAF / 审计拦截）
+### 2.1b 返回 `400 Bad Request`（`ING_MALFORMED_PATH`）或 `421 Misdirected Request`（`ING_FP_DOMAIN_FRONTING`）
 
-`403` 可能来自 4 个不同关卡，通过响应体与最近事件 `reason` 秒区分：
+| 状态码 / `reason` | 真正拦截点 | 排查与处置 |
+| :--- | :--- | :--- |
+| `400` / `ING_MALFORMED_PATH` | 监听器配置了严格斜杠策略 `slash_mode = "reject"`，而客户端请求路径含有连续斜杠（如 `///ping` 或 `/v1//orders`） | 若需兼容客户端 URL 拼接手误，将监听器改为默认的 `merge_slashes = true`（`slash_mode = "merge"`）即可自动折叠为 `/ping` |
+| `421` / `ING_FP_DOMAIN_FRONTING` | `ferry-fingerprint` 检测到 **TLS 握手 `SNI` 域名与 HTTP `Host` 请求头不一致**（域前置攻击或客户端连接复用串域） | 检查客户端是否把不同域名的请求塞进了同一条 TLS 连接，或在确认安全的前提下调整 `[plugins.*] block_domain_fronting` |
+
+---
+
+### 2.2 返回 `403 Forbidden`（安全插件 / WAF / DLP / 指纹 / 审计拦截）
+
+`403` 可能来自 6 个不同安全关卡，通过 `Proxy-Status` 原因码与最近事件 `reason` 秒级区分：
 
 | 特征 / `reason` | 真正拦截点 | 排查与处置 |
 | :--- | :--- | :--- |
 | `ING_IP_ACL_DENY` / 插件 `ip_acl` | IP 黑白名单 | 检查 `[plugins.*]` `allow`/`deny` CIDR；若是反向代理后所有请求都被封，检查 `trusted_proxies` 是否遗漏了 LB 网段导致真实 IP 还原成了代理 IP |
-| `WAF_BLOCK` / `WAF_BLOCK_BANNED` | `ferry-waf` OWASP CRS 或自动封禁 | 查看响应 JSON 的 `rules` 与 `anomaly_score`；**重点检查当前是否处于 `wartime` / `lockdown` 态势**（战时模式下 `log_only` 会被强升为 `block` 且 1 次命中即自动封禁）；若误杀可切回 `normal` 或调高 `anomaly_threshold` |
-| `ICAP_BLOCK` / `AUDIT_BLOCK` | `ferry-audit` 外部 ICAP 审查 | 检查 `/api/audit/recent` 与 ICAP 侧策略日志 |
-| 请求压根未到应用层直接 TCP 丢包 | `ferry-fw` (`nftables`) 封禁集 | 源 IP 已被 WAF 联动写入系统防火墙封禁集，检查 `ferry-fw` 日志与 `nft list ruleset` |
+| `ING_WAF_BLOCK` / `WAF_BLOCK_BANNED` | `ferry-waf` OWASP CRS 或自动封禁 | 查看响应 JSON 的 `rules` 与 `anomaly_score`（含 `920610` 域前置 / `920620` UA 伪装加分）；**重点检查当前是否处于 `wartime` / `lockdown` 态势** |
+| `ING_DLP_BLOCK` | `ferry-audit::dlp` 或 `dlp` 插件命中高敏数据 | Prompt / 请求体中包含 OpenAI/AWS 密钥、私钥、Luhn 校验银行卡或身份证号；若需脱敏放行而非阻断，可将 `mode = "block"` 改为 `mode = "mask"` |
+| `ING_FP_BLOCKED` / `ING_FP_UA_MISMATCH` | `ferry-fingerprint` (`fingerprint` 插件) | 客户端命中 `deny_ja4` / `deny_families`，或触发 `block_ua_mismatch = true`（声称浏览器 `User-Agent` 但底层为 Python/curl/Go 脚本 TLS 栈）；可用 `ferry-ctl fp stats` 查看指纹分布 |
+| `ING_AUDIT_ICAP_BLOCK` | `ferry-audit` 外部 ICAP 审查 | 检查 `/api/audit/recent` 与 ICAP 侧策略日志 |
+| 请求压根未到应用层直接 TCP 丢包 | `ferry-fw` (`nftables` / `pf`) 或 `ferry-conn` 连接上限 | 排查源 IP 是否在 `ferry-fw` 封禁集，或执行 `ferry-ctl conn stats` 检查是否触发了 `max_global_conns` / `max_conns_per_ip` 四层准入上限 |
 
 ---
 
-### 2.3 返回 `429 Too Many Requests`（限流 / 人机挑战）
+### 2.3 返回 `429 Too Many Requests`（QPS 限流 / LLM Token 配额 / 人机挑战）
 
-1. **检查响应 `Content-Type`**：
-   - 返回 HTML `Ferry Edge Security Challenge` → 触发了 WAF `challenge` 模式（`ING_WAF_CHALLENGE`），客户端未携带或不支持 `__ferry_chal` Cookie。
-   - 返回 JSON / 附带 `X-RateLimit-Limit` / `X-RateLimit-Remaining` / `Retry-After` → 触发了 `ferry-ratelimit`（`ING_RATE_LIMITED`）。
+1. **检查响应 `Content-Type` 与 `Proxy-Status` 原因码**：
+   - 返回 HTML `Ferry Edge Security Challenge`（`ING_WAF_CHALLENGE`）→ 触发了 WAF `challenge` 模式，客户端未携带或不支持 `__ferry_chal` Cookie。
+   - `ING_LLM_TPM_LIMITED` / `ING_LLM_RPM_LIMITED` → 触发了 `llm_quota` 插件的大模型每分钟 Token 数（`tpm`）或每分钟请求数（`rpm`）上限，检查响应头 `X-RateLimit-Remaining-Tokens`。
+   - `ING_RATE_LIMITED`（附带 `X-RateLimit-Limit` / `Retry-After`）→ 触发了 `ferry-ratelimit` QPS 限流。
 2. **定位限流维度**：
-   - 检查对应插件的 `key`（如 `client_ip+path`、`tenant`、`header:X-Api-Key`）、`algorithm`（`token_bucket` / `gcra` / `sliding_window`）以及并发连接上限 `max_conns`。
-   - 若 NAT 出口共享 IP 误触发限流，优先确认 `trusted_proxies` 是否正确还原了客户端真实 IP，或改用 `header:X-Api-Key` / `auth_user` 维度限流。
+   - 检查对应插件的 `key`（如 `client_ip+path`、`ja4` 指纹限流、`tenant`、`header:X-Api-Key`）、`algorithm`（`token_bucket` / `gcra` / `sliding_window`）以及并发连接上限 `max_conns`。
+   - 若 NAT 出口共享 IP 误触发限流，优先确认 `trusted_proxies` 是否正确还原了客户端真实 IP，或改用 `key = "ja4"` / `header:X-Api-Key` / `auth_user` 维度限流。
 
 ---
 
-### 2.4 返回 `502 / 503 / 504`（上游故障 / 熔断 / 超时 / ICAP 异常）
+### 2.4 返回 `502 / 503 / 504`（上游故障 / 熔断 / 租户连接满 / 摘流 / 超时）
 
-1. **先看 `Proxy-Status` 与 `/api/metrics/realtime` 的 `recent_events`**：
+1. **先看 `Proxy-Status`、`/ping` 状态与 `/api/metrics/realtime` 的 `recent_events`**：
+   - `/ping` 返回 `503` `"draining\n"`：节点已执行 `ferry-ctl conn drain`（或正在优雅停机排空存量长连接），属预期摘流行为，通过 `ferry-ctl conn stats` 查看 `drain_state` 与剩余 `active_long_connections`。
+   - `ING_CONN_LIMIT_EXCEEDED`（`503`）：命中租户级并发连接配额 `tenants.<id>.max_conns`（可能存在慢 SSE 流或 WebSocket 长连接占满配额，可用 `ferry-ctl conn ls --tenant <id>` 实时排查或 `ferry-ctl conn kill` 清理异常占坑连接）。
    - `ING_UPSTREAM_BLACKHOLE`（`503`）：查看 `/api/ingress` 中该 Upstream 的 `gslb.BLACKHOLE` 权重是否大于 0（演练或过载限流后忘了归零），以及 `ferry_blackhole_shed_total` 是否持续增长。
    - `ING_UPSTREAM_NO_HEALTHY`（`503`）：所有 SubCluster 实例均被主动探活（默认 `/ping`）或被动异常摘除。核对后端是否实现了 `GET /ping -> 200`！
    - `ING_UPSTREAM_CONNECT_ERR`（`502`）：后端进程未监听、端口写错、安全组拦截或容器网络不通。
    - `ING_UPSTREAM_TIMEOUT`（`504`）：结合阶段耗时区分是建连慢（`upstream_connect_secs`）、上游处理慢（`upstream_first_byte_secs`）还是大响应体读慢（`upstream_read_secs`）。
-   - `ICAP_FAIL_CLOSED`（`503`）：外部 ICAP 服务宕机且配置为 `icap_fail_mode = "closed"`，**或当前安全态势处于 `wartime`/`lockdown`（自动强制升级为 `fail_closed`）**。
+   - `ING_AUDIT_ICAP_FAIL_CLOSED`（`503`）：外部 ICAP 服务宕机且配置为 `icap_fail_mode = "closed"`，**或当前安全态势处于 `wartime`/`lockdown`（自动强制升级为 `fail_closed`）**。
 
 ---
 

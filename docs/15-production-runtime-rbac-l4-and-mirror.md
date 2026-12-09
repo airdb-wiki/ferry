@@ -70,3 +70,31 @@
 - **RFC 9110 `Accept-Encoding` Q 值协商**：严格解析客户端 `q=` 权重（尊重 `q=0` 禁用声明），在同等最高权重下按服务端配置的 `algorithms` 优先级（默认 `["zstd", "br", "gzip"]`）择优编码。
 - **安全边界保护**：自动跳过 `< min_bytes`（默认 256B）小包、已带 `Content-Encoding` 的上游压缩包、非可压缩二进制媒体（图片/音视频/压缩包）以及压缩后体积未缩小的载荷；自动注入 `Vary: Accept-Encoding` 并将强 `ETag` 弱化为 `W/"..."`。
 - **先缓存原文、后按客户端动态编码**：在开启 `TieredCache` 的路由上，`IngressServer` 先将上游未压缩原文存入缓存池，随后在本次响应及后续缓存命中（`serve_cached`）时分别按当前客户端的 `Accept-Encoding` 动态压缩——确保 `zstd` 客户端、`gzip` 老客户端与无压缩客户端共享同一份缓存条目而绝不发生跨编码乱码污染。
+
+---
+
+## 7. URI 连续斜杠路径规范化（`merge_slashes` / `slash_mode`）与健康探针规范
+
+### 7.1 为什么网关入口必须处理 `///ping` 或 `/v1//admin`？
+当客户端因拼接手误（`$BASE_URL/` + `/ping`）或攻击者蓄意构造多斜杠请求（`///admin`、`///.env`、`////v1/orders`）时，若边缘网关原样放行而后端 Web 框架自动折叠斜杠，会引发 **4 类经典安全与稳定性隐患（Path Desync）**：
+1. **鉴权与蜜罐绕过**：`///admin` 绕过网关 `path_exact = "/admin"` 或 `req.path_prefix("/admin")` 鉴权规则落入兜底路由直达后端；
+2. **路径级限流绕过**：不断追加 `/` 使 `key = "client_ip+path"` 生成无数新限流桶；
+3. **缓存穿透与内存污染**：同一静态/API 资源因多余 `/` 在 `TieredCache` 生成大量重复缓存条目；
+4. **开放重定向陷阱**：若把 `///evil.com` 粗暴截断成 `//evil.com` 重定向，浏览器会将其当作协议相对 URL 跳转至外部恶意域名。
+
+### 7.2 快路径零分配折叠与四模式策略（`[listeners.<name>]`）
+`ferry_core::merge_consecutive_slashes` 采用快路径设计：99.9% 不含 `"//"` 的正常请求直接返回 `Cow::Borrowed`（**0 堆分配**）；一旦检测到连续 `'/'`，在构造 `RequestContext` **之前**原地折叠为单个 `'/'`（绝不改动 `?query` 参数，且保证首字符为单斜杠 `'/'` 杜绝 `//evil.com` 开放重定向）。
+
+监听器默认开启 `merge_slashes = true`（对标 Nginx `merge_slashes on`），并支持通过 `slash_mode` 切换四种策略（`ferry-ingress` 数据面、`ferry-ctl simulate` 与 Admin `:9090` RBAC 鉴权入口同步生效）：
+
+| 配置项 (`slash_mode`) | 对 `GET ///ping?k=a//b` 的行为 | 适用场景 |
+| :--- | :--- | :--- |
+| **`"merge"`（默认，`merge_slashes = true`）** | 入口静默规范化为 `/ping?k=a//b`，路由、DSL、WAF、蜜罐、限流、缓存与回源全程看到统一的 `/ping` | 绝大多数 API 网关、AI 网关与 Web 反向代理推荐默认项 |
+| **`"redirect"`** | 返回 `308 Permanent Redirect`（`Location: /ping?k=a//b`，原因码 `ING_SLASH_REDIRECT`） | 强调规范 URL 唯一性的静态前端/SEO 站点 |
+| **`"reject"`** | 直接拦截返回 `400 Bad Request`（原因码 `ING_MALFORMED_PATH`） | 零容忍的高敏内部专用接口 |
+| **`"preserve"`（或 `merge_slashes = false`）** | 完全保留原始 `"///ping"` 匹配与回源 | 仅用于路径中内嵌未编码 URL（如 `/fetch/https://...`）的特殊代理路由 |
+
+### 7.3 `/ping` 健康探针响应规范
+Admin 控制面（`GET :9090/ping`，包括 `///ping`）与默认健康探针路由统一返回带末尾换行符的纯文本：
+- **正常服务态（`Serving`）**：`HTTP 200 OK` $\rightarrow$ `"pong\n"`（终端直接 `curl` 输出整洁，不与 Shell 提示符粘连）；
+- **优雅摘流态（`Draining`，`drain_healthcheck_503 = true`）**：`HTTP 503 Service Unavailable` $\rightarrow$ `"draining\n"`（通知上游 SLB / Kubernetes Readiness 探针立即停止派发新连接，同时保持存量长连接平滑排空）。

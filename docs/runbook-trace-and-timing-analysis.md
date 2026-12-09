@@ -21,41 +21,63 @@ flowchart LR
 
 ---
 
-## 2. 如何发起一次单请求 X 光 Trace？
+## 2. 如何发起一次分级单请求 X 光 Trace？（`X-Ferry-Trace: 0 | 1 | 2 | 3`）
 
-为保证高并发生产环境零额外开销，Ferry 默认只对 **4xx/5xx、被拦截请求、慢请求（≥ 500ms）** 自动录制黑匣子；对于普通的快 `200 OK`，只需按需加上 `X-Ferry-Trace` 染色头即可激活单请求全量透视：
+为保证高并发生产环境零额外开销且响应头干净清爽，Ferry 默认只对 **4xx/5xx、被拦截请求、慢请求（≥ 500ms）** 自动录制黑匣子；对于日常流量与按需排障，支持类似 `ssh -v` / `-vv` / `-vvv` 的 **四级渐进式 `X-Ferry-Trace` 诊断等级**：**数值每加 1，多揭开一层内部决策信息**。
 
-### 2.1 三类场景的 `curl` 触发命令
+### 2.1 四级 `X-Ferry-Trace` 输出等级对照表
+
+| 等级 | 请求头写法 | 额外返回的响应头 | 什么时候用这一级？ |
+| :---: | :--- | :--- | :--- |
+| **`0`**<br/>*(默认)* | 不传头（或 `0`） | • 正常 `2xx`/`3xx`：**仅 `x-request-id`**（默认不暴露 `x-powered-by`、`x-served-subcluster` 或空 `x-ferry-tags`）<br/>• 报错 `>= 400`：脱敏 `Safe` `proxy-status`（隐藏真实 `node_id` 与内部 IP） | 生产公网日常请求（零拓扑泄露） |
+| **`1`**<br/>*(轻量耗时)* | `-H "X-Ferry-Trace: 1"` | `x-request-id` + **`x-trace-id`** + **`proxy-status`**（含 `next-hop="..."`） + 精简 **`server-timing`**（无 `;desc`） | **90% 日常慢请求拆账**、确认多跳转发路径与 `next-hop`，屏幕最清爽 |
+| **`2`**<br/>*(选路与连接池)* | `-H "X-Ferry-Trace: 2"` | Level `1` 全部 + `server-timing` 附带 **`;desc="..."`** + **`x-ferry-diag`**（租户/路由/策略/子集群/连接复用 `reused\|new`/重试/缓存/缓冲模式） | 查**命中了哪条路由、走了哪个子集群、连接池有没有复用、是否误配 `buffered`** |
+| **`3`**<br/>*(指纹与规则树)* | `-H "X-Ferry-Trace: 3"` | Level `2` 全部 + **`x-ferry-diag-client`**（真实 IP 来源、Geo、`JA4`/`JA4H` 设备指纹与异常项） + **`x-ferry-diag-match`**（逐条规则跳过原因 + Egress `dns=[...]` 解析 IP） | 查**为什么没命中预期路由、XFF 真实 IP 是否还原错、指纹是否触发反伪装、DNS 解析出了哪个 IP** |
+
+### 2.2 三类代理场景的 `curl` 触发命令（可将 `1` 替换为 `2` 或 `3`）
 
 ```bash
-# 场景 A：Ingress 反向代理 / API 网关
-curl -v -H "Host: api.example.com" -H "X-Ferry-Trace: 1" \
-  http://127.0.0.1:8080/v1/orders
+# 场景 A：Ingress 反向代理 / API 网关（Level 1 精简耗时 / Level 2 选路决策 / Level 3 全量规则树）
+curl -v -H "Host: api.example.com" -H "X-Ferry-Trace: 1" http://127.0.0.1:8080/v1/orders
+curl -v -H "Host: api.example.com" -H "X-Ferry-Trace: 2" http://127.0.0.1:8080/v1/orders
+curl -v -H "Host: api.example.com" -H "X-Ferry-Trace: 3" http://127.0.0.1:8080/v1/orders
 
 # 场景 B：Egress 明文 HTTP 正向代理（使用 -H）
-curl -v -x http://127.0.0.1:3128 -H "X-Ferry-Trace: 1" \
-  http://ifconfig.io
+curl -v -x http://127.0.0.1:3128 -H "X-Ferry-Trace: 2" http://ifconfig.io
 
 # 场景 C：Egress HTTPS CONNECT 隧道代理（关键：必须用 --proxy-header 发给代理握手！）
-curl -v -x http://127.0.0.1:3128 --proxy-header "X-Ferry-Trace: 1" \
-  https://ifconfig.io
+curl -v -x http://127.0.0.1:3128 --proxy-header "X-Ferry-Trace: 2" https://ifconfig.io
 ```
 
 > [!IMPORTANT]
-> 测试 `https://` 出站代理时，`curl -H` 的请求头是在 TLS 隧道建立后发给目标源站的，代理看不到；发给代理 `CONNECT` 阶段的染色头必须使用 **`--proxy-header "X-Ferry-Trace: 1"`**。
+> 测试 `https://` 出站代理时，`curl -H` 的请求头是在 TLS 隧道建立后发给目标源站的，代理看不到；发给代理 `CONNECT` 阶段的染色头必须使用 **`--proxy-header "X-Ferry-Trace: <1|2|3>"`**。
 
-### 2.2 公网防拓扑泄露视图 vs 内部 X 光详细视图
+### 2.3 同一接口在 Level `0` → `1` → `2` → `3` 下的真实响应头渐进对比
 
-- **未携带 `X-Ferry-Trace`（默认公网安全模式 `Safe`）**：
-  - 正常 `200` 仅返回 `X-Request-Id`；
-  - 发生拦截或错误时返回脱敏后的 `Proxy-Status`，隐藏内部真实 `node_id`、上游 IP 与多跳拓扑：
-    ```http
-    HTTP/1.1 403 Forbidden
-    X-Request-Id: 6f99d2a0-df30-4ed0-89bf-54bf4e602975
-    Proxy-Status: ferry; error=destination_ip_prohibited; details="EGR_SSRF_PRIVATE_IP (6f99d2a0-df30-4ed0-89bf-54bf4e602975)"
-    ```
-- **携带合法 `X-Ferry-Trace`（受信任内网 CIDR 或有效 HMAC 签名 `Verbose`）**：
-  - 无论 `200` 还是报错，均返回真实 `node_id`、`next-hop`、多跳链路明细以及完整 `Server-Timing` 阶段耗时，并强制写入 `FlightRecorder` 黑匣子。
+以 `curl http://127.0.0.1:8080/ping -v` 为例：
+
+```http
+# ① Level 0（默认公网请求：极简干净，零内部信息泄露）
+< HTTP/1.1 200 OK
+< content-type: text/plain; charset=utf-8
+< x-request-id: 51210f72-c32e-4d2a-a4a7-47123521e918
+< content-length: 5
+
+# ② Level 1（-H "X-Ferry-Trace: 1"：4 个核心标准头，耗时总和严格 <= total）
+< HTTP/1.1 200 OK
+< x-request-id: f9d7b3e3-abe9-408d-982b-d3a2411857ca
+< x-trace-id: 4bf92f3577b34da6a3ce929d0e0e4736
+< proxy-status: ferry-docker-edge; next-hop="direct:health_ok"; received-status=200
+< server-timing: ferry-docker-edge.client_identity;dur=0.03, ferry-docker-edge.route_match;dur=0.01, ferry-docker-edge.direct_response;dur=0.01, ferry-docker-edge.total;dur=0.06
+
+# ③ Level 2（-H "X-Ferry-Trace: 2"：增加 Server-Timing ;desc 注解与 x-ferry-diag 选路/连接池摘要）
+< x-ferry-diag: hop=1 tenant=commerce route=health upstream=health_ok sub=- conn=none tries=0 cache=BYPASS mode=buffered tags=-
+< server-timing: ferry-docker-edge.client_identity;dur=0.03;desc="ip=172.28.0.1 src=Direct country=-", ferry-docker-edge.route_match;dur=0.01;desc="health -> health_ok", ferry-docker-edge.direct_response;dur=0.01;desc="status=200", ferry-docker-edge.total;dur=0.06
+
+# ④ Level 3（-H "X-Ferry-Trace: 3"：再增加客户端身份/指纹摘要与逐条路由评估轨迹）
+< x-ferry-diag-client: ip=172.28.0.1(direct) geo=-/- user=- fp=curl(cli) ja4=- ja4h=ge11nn030000_... anom=-
+< x-ferry-diag-match: canary_orders:skipped(path_mismatch) -> orders_v1:skipped(path_mismatch) -> health:matched
+```
 
 ---
 
@@ -220,8 +242,10 @@ ferry-ctl trace 6f99d2a0-df30-4ed0-89bf-54bf4e602975 --admin 127.0.0.1:9090
 # 多层 Ingress / 多层 Egress 场景：并行拉取多台网关并按 hop 自动拼成一棵嵌套瀑布树
 ferry-ctl trace <trace_id> --admins http://corp-bj:9090,http://dmz-hk:9090 --admin-token "$FERRY_ADMIN_TOKEN"
 
-# 公网安全 X 光诊断：签发带时效校验的 HMAC-SHA256 X-Ferry-Trace 令牌
-ferry-ctl trace-token --secret "env://FERRY_TRACE_SECRET"
+# 公网安全 X 光诊断：签发带时效校验与指定等级（1/2/3）的 HMAC-SHA256 X-Ferry-Trace 令牌
+ferry-ctl trace-token --secret "env://FERRY_TRACE_SECRET" --level 1
+ferry-ctl trace-token --secret "env://FERRY_TRACE_SECRET" --level 2
+ferry-ctl trace-token --secret "env://FERRY_TRACE_SECRET" --level 3
 ```
 
 ### 方式三：`ferry-ctl tap` 零常态开销实时流式抓包（无需业务改 Header）
