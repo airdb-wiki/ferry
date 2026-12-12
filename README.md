@@ -1,6 +1,20 @@
 # Ferry
 
-> **渡轮（Ferry）**：下一代高性能、双模态（单机开箱即用 / 分布式集群可扩展）统一边缘网关、CDN 与安全代理平台。
+> **Ferry**：下一代高性能、双模态（单机开箱即用 / 分布式集群可扩展）统一边缘网关、CDN 与安全代理平台。
+
+## 从任务开始
+
+| 你想做什么 | 推荐阅读顺序 |
+| --- | --- |
+| 第一次运行 Ferry | [本机启动](docs/guides/quickstart.md) → [接入上游](docs/guides/reverse-proxy.md) → [演练回滚](docs/guides/reload.md) |
+| 设计流量路径 | [总体架构](docs/02-architecture.md) → [双域策略](docs/10-ingress-egress-and-policy-architecture.md) → [路由治理](docs/07-traffic-governance-and-routing.md) |
+| 评审 AI Agent 的出站权限 | [出口边界](docs/guides/agent-egress.md) → [AI 网关设计](docs/14-ai-agent-gateway-dlp-and-failover.md) |
+| 准备上线 | [缓存验收](docs/guides/cache.md) → [灰度与回退](docs/guides/rollout.md) |
+| 处理线上故障 | [按症状分诊](docs/guides/triage.md) → [耗时分析](docs/runbook-trace-and-timing-analysis.md) |
+
+编号 01–19 的文章保留原有设计编号，便于查阅历史讨论。设计目标、容量基线和路线图需要结合实际版本与部署环境验证。操作指南单独列出实验前提、预期结果和退出步骤。
+
+## 设计来源
 
 Ferry 融合了六大开源网络基础设施项目的核心设计哲学（两大工业基石 + 四大现代标杆）：
 

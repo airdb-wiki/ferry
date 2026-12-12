@@ -1,9 +1,166 @@
 {
-  "title": "Ferry Docs",
-  "description": "渡轮（Ferry）：下一代高性能、双模态统一边缘网关、CDN 与安全代理平台",
+  "title": "Airdb®  - Ferry",
+  "description": "Ferry：下一代高性能、双模态统一边缘网关、CDN 与安全代理平台",
   "base": "/ferry/",
   "github": "https://github.com/airdb-wiki/ferry",
   "lang": "zh-CN",
   "localeLabel": "简体中文",
-  "docsDir": "docs"
+  "docsDir": "docs",
+  "sidebar": [
+    {
+      "label": "Ferry 总览",
+      "link": "/"
+    },
+    {
+      "label": "快速上手",
+      "items": [
+        {
+          "label": "本地入门与配置预检",
+          "slug": "guides/quickstart"
+        },
+        {
+          "label": "接入第一个上游",
+          "slug": "guides/reverse-proxy"
+        },
+        {
+          "label": "热重载与回滚演练",
+          "slug": "guides/reload"
+        }
+      ]
+    },
+    {
+      "label": "架构与配置",
+      "items": [
+        {
+          "label": "总体架构",
+          "slug": "02-architecture"
+        },
+        {
+          "label": "数据面与请求生命周期",
+          "slug": "03-data-plane-design"
+        },
+        {
+          "label": "控制面与配置管理",
+          "slug": "05-control-plane-and-config"
+        },
+        {
+          "label": "入站、出站与策略引擎",
+          "slug": "10-ingress-egress-and-policy-architecture"
+        }
+      ]
+    },
+    {
+      "label": "路由、缓存与连接",
+      "items": [
+        {
+          "label": "路由与流量治理",
+          "slug": "07-traffic-governance-and-routing"
+        },
+        {
+          "label": "缓存正确性验收",
+          "slug": "guides/cache"
+        },
+        {
+          "label": "性能、背压与协议",
+          "slug": "08-performance-reliability-and-protocols"
+        },
+        {
+          "label": "连接池、镜像与四层转发",
+          "slug": "15-production-runtime-rbac-l4-and-mirror"
+        },
+        {
+          "label": "长连接与摘流",
+          "slug": "16-long-connection-and-ferry-conn-design"
+        }
+      ]
+    },
+    {
+      "label": "安全与审计",
+      "items": [
+        {
+          "label": "安全策略与 WAF",
+          "slug": "04-security-and-waf"
+        },
+        {
+          "label": "TLS、证书与双向认证",
+          "slug": "18-zero-config-tls-and-local-ca-design"
+        },
+        {
+          "label": "流量与设备指纹",
+          "slug": "17-traffic-and-device-fingerprinting-design"
+        },
+        {
+          "label": "合规与审计",
+          "slug": "09-compliance-and-audit"
+        },
+        {
+          "label": "安全演练设计",
+          "slug": "12-red-blue-exercise-design"
+        }
+      ]
+    },
+    {
+      "label": "AI Agent 与出站治理",
+      "items": [
+        {
+          "label": "Agent 出口与授权边界",
+          "slug": "guides/agent-egress"
+        },
+        {
+          "label": "模型配额、数据保护与切换",
+          "slug": "14-ai-agent-gateway-dlp-and-failover"
+        },
+        {
+          "label": "终端代理与出站治理",
+          "slug": "19-workstation-egress-socks5-process-and-mitm-dlp"
+        }
+      ]
+    },
+    {
+      "label": "上线与排障",
+      "items": [
+        {
+          "label": "生产灰度与回退",
+          "slug": "guides/rollout"
+        },
+        {
+          "label": "按症状查找手册",
+          "slug": "guides/triage"
+        },
+        {
+          "label": "入站排障手册",
+          "slug": "runbook-ingress-troubleshooting"
+        },
+        {
+          "label": "出站排障手册",
+          "slug": "runbook-egress-troubleshooting"
+        },
+        {
+          "label": "请求耗时拆解",
+          "slug": "runbook-trace-and-timing-analysis"
+        },
+        {
+          "label": "可观测性与追踪设计",
+          "slug": "13-observability-and-tracing-design"
+        }
+      ]
+    },
+    {
+      "label": "设计参考",
+      "items": [
+        {
+          "label": "参考项目与技术取舍",
+          "slug": "01-references-analysis"
+        },
+        {
+          "label": "技术栈与演进路线",
+          "slug": "06-tech-stack-and-roadmap"
+        },
+        {
+          "label": "品牌与图标",
+          "slug": "11-brand-and-icon-design"
+        }
+      ]
+    }
+  ]
 }
