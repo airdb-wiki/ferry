@@ -29,4 +29,4 @@ Ferry 的出站策略只约束实际经过它的流量。配置代理地址后�
 | 通过已许可工具尝试外发 | 工具拒绝未授权收件人 | 网络可达，邮件仍为零 |
 | 另行批准汇总报告后改换附件 | 旧批准失效 | 工具记录摘要不匹配 |
 
-进入排障时先查[出站手册](../runbook-egress-troubleshooting.md)，再查[模型配额与切换](../14-ai-agent-gateway-dlp-and-failover.md)。跨项目参考 [AI Agent 授权策略](https://airdb.wiki/agent/security/policy/)和[沙箱隔离](https://airdb.wiki/agent/runtime/sandbox/)。
+本地动手验证与排障请依次查阅：[出站代理、反 SSRF 与 Prompt DLP 实操](egress-proxy.md) · [Egress 配置参考](../reference/egress-config.md) · [出站排障手册](../runbook-egress-troubleshooting.md) · [模型配额与切换](../14-ai-agent-gateway-dlp-and-failover.md)。跨项目参考 [AI Agent 授权策略](https://airdb.wiki/agent/security/policy/)和[沙箱隔离](https://airdb.wiki/agent/runtime/sandbox/)。

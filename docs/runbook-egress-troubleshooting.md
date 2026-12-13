@@ -1,7 +1,7 @@
 # Egress 链路排障手册（Runbook）
 
-> **适用范围**：`ferry-egress`（HTTP `CONNECT` 加密隧道 / Plain HTTP 正向代理 / Proxy-Auth / 多维出网策略）与 `ferry-escaper`（`Direct` + `bind_ip` / `ProxyChain` 多跳级联 / `Deny` / DNS 解析与 Anti-SSRF）及 `ferry-audit`（出站流量与字节统计），覆盖单跳与多层 Egress 级联场景。
-> **关联架构文档**：[13-observability-and-tracing-design.md](13-observability-and-tracing-design.md)
+> **适用范围**：`ferry-egress`（HTTP `CONNECT` 加密隧道 / Plain HTTP 正向代理 / Selective MITM + AI Prompt DLP / Proxy-Auth / 多维出网策略）与 `ferry-escaper`（`Direct` + `bind_ip` / `ProxyChain` 多跳级联 / `Deny` / DNS 解析与 Anti-SSRF）及 `ferry-audit`（出站流量与字节统计），覆盖单跳与多层 Egress 级联场景。
+> **Egress 专属参考手册**：[Egress 状态码与阶段手册 (`EGR_*`)](reference/egress-stages-and-reason-codes.md) · [Egress 配置参考](reference/egress-config.md) · [出站代理入门实操](guides/egress-proxy.md)
 
 ---
 
@@ -86,7 +86,7 @@ curl -v -g -x http://127.0.0.1:3128 'http://[2606:4700:4700::1111]/'
 
 1. **长连接或 AI/大模型流式请求中途断连**：
    - 核对 `[egress.listeners.*]` 的 `idle_timeout_secs`（默认 30s，长耗时流式响应如 AI 推理可适当调大至 `120`~`300`）；
-   - 多跳场景下对比 E1 与 E2 的断开原因 `close_reason`（`client_eof` / `upstream_eof` / `idle_timeout` / `tcp_reset`），迅速判断是谁先断的。
+   - 多跳场景下对比 E1 与 E2 黑匣子中的断开原因 `close_reason`（如 `eof_clean`、`killed:idle_timeout`、`killed:max_lifetime` 或 `io_error:...`），迅速判断是哪一跳触发了空闲回收或连接重置。
 2. **排查失陷主机数据外泄 / C2 异常外联（安全/护网实战）**：
    ```bash
    # 查看按目标域名、出口通道、用户、国家聚合的出站次数与上行/下行字节数（重点盯 bytes_in/bytes_out 突增）
@@ -95,6 +95,46 @@ curl -v -g -x http://127.0.0.1:3128 'http://[2606:4700:4700::1111]/'
    # 查看最近带 WORM 哈希链的出站审计明细分录
    curl -s http://127.0.0.1:9090/api/audit/recent | jq '[.[] | select(.stage=="egress_departure")][0:10]'
    ```
+
+---
+
+### 2.6 Selective MITM 按域名 HTTPS 解密与 AI Prompt DLP 排障
+
+当开启 `[egress.mitm] enabled = true` 时（参见 [19-workstation-egress-socks5-process-and-mitm-dlp.md](19-workstation-egress-socks5-process-and-mitm-dlp.md)），按以下步骤分诊：
+
+1. **先用仿真器免流量确认目标域名的 MITM 裁决（`mitm_action`）**：
+   ```bash
+   curl -s -X POST http://127.0.0.1:9090/api/egress/simulate \
+     -H 'Content-Type: application/json' \
+     -d '{"dst_host":"api.openai.com","dst_port":443}' | jq '{allowed, policy, mitm_action, plugins}'
+   ```
+   - `"decrypt_dlp"`：命中 `mitm_domains`，将执行动态证书解密并过一遍 `DlpPlugin` / `[audit.dlp]`；
+   - `"bypass_pinned"`：命中 `bypass_domains`（含内置 Apple `*.apple.com` / `*.icloud.com` / `*.mzstatic.com` / `*.cdn-apple.com` 硬豁免护栏），强制走 L4 原始证书直通；
+   - `"passthrough"`：未列入 `mitm_domains`（或策略设了 `mitm = false`），保持零解密直通。
+
+2. **客户端报错 `SSL certificate problem: unable to get local issuer certificate`（黑匣子记 `EGR_MITM_TLS_ERR` -> `client_tls_accept_failed`）**：
+   - **根因**：目标域名命中了 `mitm_domains`，但本机或对应语言运行时尚未信任 Ferry 的 `LocalRootCa`（建议配置 `[tls] storage_dir` 持久化根证书，避免重启更换 CA）。
+   - **处置**：
+     ```bash
+     # 导出当前生效的 Local Root CA
+     ferry-ctl cert export-ca -o ferry-local-ca.crt
+
+     # macOS 系统钥匙串全局信任（Safari / Chrome / curl / 原生 App）
+     sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain ferry-local-ca.crt
+
+     # Python (requests/httpx/openai) 或 Node.js 独立 CA 信任库
+     export SSL_CERT_FILE="$PWD/ferry-local-ca.crt"
+     export NODE_EXTRA_CA_CERTS="$PWD/ferry-local-ca.crt"
+     ```
+   - 若某第三方客户端内置了严格的 Certificate Pinning（无法信任自建根证书），将其域名加入 `[egress.mitm] bypass_domains = ["*.vendor.com"]` 即可热重载立即豁免直通。
+
+3. **黑匣子或响应报错 `502 EGR_MITM_TLS_ERR (origin_tls_verify_failed)` / `EGR_MITM_ORIGIN_TLS_ERR`**：
+   - **根因**：Ferry 向远端真实 HTTPS 源站握手时，源站证书校验失败（证书过期、域名不匹配，或企业内网私有源站使用了内部私有 CA）。
+   - **处置**：绝不建议在公网开启 `upstream_insecure_skip_verify`；若目标为企业内部私有 CA 签发的模型网关，配置 `[egress.mitm] upstream_ca_path = "/etc/ferry/corp-ca.crt"`。
+
+4. **AI 对话返回 `403 Forbidden`（`EGR_DLP_BLOCK`）或确认是否触发了原位自动脱敏（`x-ferry-dlp: masked`）**：
+   - 当 DLP 插件配置为 `mode = "block"`（或处于 `Wartime` / `Lockdown` 战时态势自动提级）时，夹带 `sk-...`、`AKIA...`、SSH/PEM 私钥等敏感信息的请求会被直接 `403` 阻断，上游 0 字节触达；
+   - 日常开发机推荐设为 `mode = "mask"`：Ferry 原位替换为 `[REDACTED:...]` 后放行，并在响应头回写 `x-ferry-dlp: masked`；可通过 `curl -x http://127.0.0.1:3128 https://api.openai.com/... -H "X-Ferry-Trace: 3" -v` 直接在内层 HTTPS 响应中看到完整的 `Server-Timing`、`x-ferry-diag` (`conn=mitm_new|mitm_reused`) 与保留的真实客户端 `JA4` 指纹。
 
 ---
 

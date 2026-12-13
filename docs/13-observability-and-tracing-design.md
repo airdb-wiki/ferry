@@ -2,6 +2,12 @@
 
 > **核心目标**：解决边缘网关在 **Ingress（入站反代/CDN/WAF）** 与 **Egress（出站正向代理/隧道/多跳）** 场景下“链路长、决策点多、加密隧道不可见、排障全靠盲猜翻日志”的痛点，让任意一次异常、慢请求或策略误判都能在 **10 秒内精确定位到具体阶段、具体规则与具体根因**。
 
+> [!NOTE]
+> **代码落地对照说明**：本文档为 `crates/ferry-trace` 的架构设计原稿。在 `v0.1.0`+ 实际落地实现中：
+> - 第 8 节草案中的 `[observability.*]` 配置块已精简收敛为顶层 **`[trace]`**（字段：`max_entries`、`slow_threshold_ms`、`max_hops`、`trusted_cidrs`、`hmac_secret`，详见 [公共底座配置参考](reference/config-and-dsl.md)）；
+> - Live Tap 落地为无状态流式接口 **`GET /api/traces/tap`**（NDJSON）与 **`ferry-ctl tap`**（参数 `--status-min`、`--direction`、`--host`、`--reason`、`--ttl-secs`）；
+> - 运维诊断 CLI 落地为 `ferry-ctl trace`、`ferry-ctl trace-token`、`ferry-ctl tap`、`ferry-ctl drill`、`ferry-ctl conn`、`ferry-ctl fp` 与 `ferry-ctl cert`；双域最新全量状态码与阶段表请直接查阅 **[Ingress 状态码手册 (`ING_*`)](reference/ingress-stages-and-reason-codes.md)** 与 **[Egress 状态码手册 (`EGR_*`)](reference/egress-stages-and-reason-codes.md)**。
+
 ---
 
 ## 1. 为什么网关链路排查如此困难？

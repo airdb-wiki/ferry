@@ -96,5 +96,5 @@
 
 ### 7.3 `/ping` 健康探针响应规范
 Admin 控制面（`GET :9090/ping`，包括 `///ping`）与默认健康探针路由统一返回带末尾换行符的纯文本：
-- **正常服务态（`Serving`）**：`HTTP 200 OK` $\rightarrow$ `"pong\n"`（终端直接 `curl` 输出整洁，不与 Shell 提示符粘连）；
-- **优雅摘流态（`Draining`，`drain_healthcheck_503 = true`）**：`HTTP 503 Service Unavailable` $\rightarrow$ `"draining\n"`（通知上游 SLB / Kubernetes Readiness 探针立即停止派发新连接，同时保持存量长连接平滑排空）。
+- **正常服务态（`Serving`）**：`HTTP 200 OK` → `"pong\n"`（终端直接 `curl` 输出整洁，不与 Shell 提示符粘连）；
+- **优雅摘流态（`Draining`，`drain_healthcheck_503 = true`）**：`HTTP 503 Service Unavailable` → `"draining\n"`（通知上游 SLB / Kubernetes Readiness 探针立即停止派发新连接，同时保持存量长连接平滑排空）。

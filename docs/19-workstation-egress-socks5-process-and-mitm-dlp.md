@@ -5,6 +5,11 @@
 > 2. **本机进程归属识别（Process Attribution）**：针对来自本机回环（`127.0.0.1` / `::1`）的出站连接，通过 macOS `libproc` 系统接口（及 Linux `/proc` 套接字 `inode` 映射）配合 **32-PID MRU 热进程快表**，零子进程开销反查源端口对应的 **`进程名(PID)`**（如 `Cursor(4182)`、`Google Chrome(891)`、`python3(9921)`），全链路贯通 `:9090` 黑匣子、`ferry-ctl tap`、`ferry-ctl conn ls/kill`、`ferry-audit` WORM 审计链与 `proc.*` 路由条件表达式。
 > 3. **按域名可选的 HTTPS 解密与 Prompt DLP（Selective MITM）**：坚持**“默认全网密文直通 + Apple/证书固定服务硬豁免”**的安全基线，仅对显式命中 `mitm_domains`（如 `api.openai.com`、`api.anthropic.com`）的 TLS 隧道，复用 `crates/ferry-tls` 的 `LocalRootCa` 动态按需签发叶证书完成解密，执行 `ferry-audit` Prompt DLP（原位自动脱敏本机私钥 / AWS Key / 敏感代码或直接阻断），再经严格校验真实服务端证书的 `UpstreamTlsConnector` 重新加密发往上游，并保持 AI SSE 流式响应零缓冲透传。
 
+> [!IMPORTANT]
+> **当前落地状态（截至 `v0.2.0-alpha.1`）**：
+> - **已落地可用**：**子系统三（`[egress.mitm]` 按域名 Selective HTTPS MITM + Apple 三道硬豁免护栏 + AI Prompt DLP 原位脱敏/阻断 + AI SSE 零缓冲透传 + 出站策略 `listener = "*"` 通配）**、全引擎共享 `AutoTlsRuntime`、`GET /api/tls/status` MITM 状态及 `POST /api/egress/simulate` 的 `mitm_action` 预检均已上线并通过端到端测试（实操见 [出站代理入门](guides/egress-proxy.md) 与 [Egress 配置参考](reference/egress-config.md)）。
+> - **`v0.2.0` 下一阶段待实现**：**子系统一（`:1080` `protocol = "socks5"` 与 `"auto"` 单端口多协议嗅探）** 及 **子系统二（`process_attribution` 本机进程归属 `Cursor(4182)`、`proc.*` Condition DSL 与 `--process` CLI 过滤）** 处于架构设计定稿阶段，当前版本 `[egress.listeners.*] protocol` 请使用默认的 `"http_connect"`。
+
 ---
 
 ## 1. 整体数据面拓扑与三态出站分流
@@ -194,9 +199,7 @@ impl ProcessInfo {
 [basic]
 name = "ferry-mac-guard"
 mode = "standalone"
-
-[admin]
-addr = "127.0.0.1:9090"
+admin_addr = "127.0.0.1:9090"
 
 # 1. 持久化本地 Root CA（macOS 钥匙串只需信任一次，重启不变）
 [tls]
@@ -204,9 +207,9 @@ auto_mode = "local_ca"
 storage_dir = "/tmp/ferry-mac-tls"   # 生产本机可设为 "~/.ferry/tls"
 on_demand_sni = true
 
-# 2. 开启本机进程归属反查 (127.0.0.1:<port> -> Cursor(4182) / python3(9921))
+# 2. 长连接水位与本机进程归属反查 (process_attribution 为 v0.2.0 规划项)
 [connections]
-max_connections = 10000
+max_global_conns = 10000
 process_attribution = true
 
 # 3. 开启被动 JA3 / JA4 / JA4H 指纹识别

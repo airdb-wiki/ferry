@@ -1,7 +1,7 @@
 # Ingress 链路排障手册（Runbook）
 
-> **适用范围**：`ferry-ingress`（入站监听 / TLS / 真实 IP / Geo / 身份 / 路由 / 插件管线 / 多级缓存 / `ferry-audit` 入源审计）与 `ferry-upstream`（GSLB / SubCluster / 负载均衡 / 重试 / 熔断 / 镜像 / 降级），覆盖单层与多层 Ingress 级联场景。
-> **关联架构文档**：[13-observability-and-tracing-design.md](13-observability-and-tracing-design.md)
+> **适用范围**：`ferry-ingress`（入站监听 / TLS / 双向 mTLS / 真实 IP / Geo / 身份 / 路由 / 插件管线 / 多级缓存 / `ferry-audit` 入源审计）与 `ferry-upstream`（GSLB / SubCluster / 负载均衡 / HTTPS 回源 / 重试 / 熔断 / 镜像 / 降级），覆盖单层与多层 Ingress 级联场景。
+> **Ingress 专属参考手册**：[Ingress 状态码与阶段手册 (`ING_*`)](reference/ingress-stages-and-reason-codes.md) · [Ingress 配置参考](reference/ingress-config.md) · [公共底座与 DSL 参考](reference/config-and-dsl.md)
 
 ---
 
@@ -32,6 +32,20 @@ curl -sv http://127.0.0.1:8080/v1/orders -H "Host: api.example.com"
 ---
 
 ## 2. 按症状 / 状态码速查排障矩阵
+
+### 2.0 HTTPS / 双向 mTLS 握手阶段直接失败（无任何 HTTP 状态码返回）
+
+当客户端在收到 HTTP 状态行之前即断开（`FlightRecorder` 不会产生 L7 HTTP 记录，因为请求尚未完成 TLS 握手），使用 `curl -v` 观察 TLS Alert 关键字并用 `ferry-ctl cert` 离线核验：
+
+| 客户端报错特征（`curl -v` / TLS Alert） | 根因定位 | 排查与处置步骤 |
+| :--- | :--- | :--- |
+| `tlsv13 alert certificate required` | 监听器配置了入站强制双向认证 `client_auth = "require"`，但客户端未出示证书（或前置四/七层 LB 提前卸载了 TLS 未透传原始 TLS 流） | 1. 客户端补齐 `--cert client.crt --key client.key`；<br/>2. 若同一端口需同时服务免证 `/ping` 与持证接口，将监听器改为 `client_auth = "optional"`，并在高敏路由上用 `condition = 'has_tag("mtls:verified")'` 管控（参见[双向 TLS 指南](guides/mtls.md)）。 |
+| `tlsv13 alert unknown ca` | 客户端出示的证书签发机构（Issuer）不在监听器的 `client_ca_path` 信任包中 | 运行 `ferry-ctl cert inspect client.crt` 与 `ferry-ctl cert inspect <client_ca_path>` 核对 `Issuer CN`；若是根证书轮换期，将新旧两张 CA 证书拼接进同一个 PEM 文件后 `SIGHUP` 热重载。 |
+| `alert bad certificate` / `unsupported certificate purpose` / `certificate expired` | ① 客户端证书缺少 `extendedKeyUsage = clientAuth`（例如误把 `ferry-ctl cert init` 生成的仅含 `serverAuth` 服务端叶证书当成客户端证书使用）；<br/>② 客户端或服务端证书已过期 | 1. 执行 `ferry-ctl cert inspect client.crt` 检查 `Not After` 与 `days_remaining`，执行 `ferry-ctl cert status` 查看网关侧全部追踪证书的剩余有效期；<br/>2. 重新签发包含 `extendedKeyUsage = clientAuth` 扩展的客户端证书。 |
+| `alert protocol version` | 监听器开启了 `tls_min_version = "1.3"`，但老旧客户端仅支持 TLS 1.2 | 升级客户端 TLS 库，或在评估合规要求后将监听器调回 `tls_min_version = "1.2"`。 |
+| 握手立即被拒绝 / `unrecognized name` | 监听器开启了防 IP 扫源 `ssl_reject_handshake = true`（且未启用 `auto_tls`），客户端请求未带 `SNI` 或域名未在 `[certificates.*]` 中注册 | 确认访问使用的是域名而非裸 IP，或将该域名补入对应 `[certificates.*] domains` 列表。 |
+
+---
 
 ### 2.1 返回 `404 Not Found`（`ING_NO_ROUTE`）
 
@@ -100,8 +114,8 @@ curl -sv http://127.0.0.1:8080/v1/orders -H "Host: api.example.com"
    - `/ping` 返回 `503` `"draining\n"`：节点已执行 `ferry-ctl conn drain`（或正在优雅停机排空存量长连接），属预期摘流行为，通过 `ferry-ctl conn stats` 查看 `drain_state` 与剩余 `active_long_connections`。
    - `ING_CONN_LIMIT_EXCEEDED`（`503`）：命中租户级并发连接配额 `tenants.<id>.max_conns`（可能存在慢 SSE 流或 WebSocket 长连接占满配额，可用 `ferry-ctl conn ls --tenant <id>` 实时排查或 `ferry-ctl conn kill` 清理异常占坑连接）。
    - `ING_UPSTREAM_BLACKHOLE`（`503`）：查看 `/api/ingress` 中该 Upstream 的 `gslb.BLACKHOLE` 权重是否大于 0（演练或过载限流后忘了归零），以及 `ferry_blackhole_shed_total` 是否持续增长。
-   - `ING_UPSTREAM_NO_HEALTHY`（`503`）：所有 SubCluster 实例均被主动探活（默认 `/ping`）或被动异常摘除。核对后端是否实现了 `GET /ping -> 200`！
-   - `ING_UPSTREAM_CONNECT_ERR`（`502`）：后端进程未监听、端口写错、安全组拦截或容器网络不通。
+   - `ING_UPSTREAM_NO_HEALTHY`（`503`）：所有 SubCluster 实例均被主动探活（默认 `/ping`）或被动异常摘除。核对后端是否实现了 `GET /ping -> 200`；**若上游开启了 `scheme = "https"` 或出站 mTLS，重点核对**：① `targets` 写裸 IP（如 `10.0.1.20:8443`）时是否显式配置了匹配的 `tls_sni`；② `tls_ca_path` 是否信任后端服务端证书；③ `tls_client_cert_path` 客户端证书是否未过期且被后端 `client_ca_path` 信任（主动探活同样走完整 HTTPS/mTLS 握手，握手失败会直接将后端摘除为 `unhealthy`）。
+   - `ING_UPSTREAM_CONNECT_ERR`（`502`）：后端进程未监听、端口写错、安全组拦截、容器网络不通，或 `scheme = "https"` 回源时上游 TLS / 出站 mTLS 握手校验失败（查看黑匣子 `reason_detail` 中的 `upstream TLS handshake failed (sni=...)` 具体报错）。
    - `ING_UPSTREAM_TIMEOUT`（`504`）：结合阶段耗时区分是建连慢（`upstream_connect_secs`）、上游处理慢（`upstream_first_byte_secs`）还是大响应体读慢（`upstream_read_secs`）。
    - `ING_AUDIT_ICAP_FAIL_CLOSED`（`503`）：外部 ICAP 服务宕机且配置为 `icap_fail_mode = "closed"`，**或当前安全态势处于 `wartime`/`lockdown`（自动强制升级为 `fail_closed`）**。
 
@@ -129,7 +143,7 @@ curl -sv http://127.0.0.1:8080/v1/orders -H "Host: api.example.com"
    ```
    → 上例一眼确认：`ferry-edge-sg` 正常，超时发生在 `ferry-core-bj` 到后端之间。
 2. **看 `Server-Timing` 算跨层专线耗时**：
-   - `edge-sg.ttfb (48.5ms) - core-bj.ttfb (42.0ms) = 6.5ms` → 跨层网络 RTT 为 `6.5ms`，瓶颈在 `core-bj` 后端（`42.0ms`）。
+   - `edge-sg.upstream_ttfb (48.5ms) - core-bj.upstream_ttfb (42.0ms) = 6.5ms` → 跨层网络 RTT 为 `6.5ms`，瓶颈在 `core-bj` 后端（`42.0ms`）。
 3. **遇到 `508 Loop Detected`（`ING_PROXY_LOOP`）**：
    - 检查请求头 `X-Ferry-Via`（记录了已穿过的所有 `node_id`）与 `X-Ferry-Hop`，排查是否某层 Upstream 误指回了自己或上游边缘节点。
 4. **跨节点拼接完整瀑布树**（按 `docs/13` 规划的观测工具链）：

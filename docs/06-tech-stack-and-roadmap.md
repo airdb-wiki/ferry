@@ -106,11 +106,13 @@ ferry/
 
 ---
 
-## 4. 下一步待确认的架构决策（Open Questions）
+## 4. 架构决策归档与当前 Workspace 落地状态
 
-在正式初始化代码骨架前，建议先拍板以下 4 个问题：
+上述初始化前的四项选型已在 `airdb/ferry`（`v0.1.0` / `v0.2.0-alpha.1`）中全部拍板落地：
 
-1. **首选开发语言**：是否按推荐采用 **Rust（Pingora + Tokio）** 作为核心，还是优先用 **Go** 快速迭代？
-2. **首期场景侧重**：Phase 1 更偏重 **轻量单机网关/反代**、**多节点自建 CDN + WAF**，还是 **企业正向/透明安全代理**？
-3. **WAF 引擎路线**：是直接封装/集成 **Coraza（OWASP CRS 原生兼容）**，还是在 Rust 中构建轻量原生规则引擎？
-4. **代码骨架初始化**：文档现已归档至目标仓库 `airdb-wiki/ferry`，确认上述 3 项技术选型后即可开始初始化 Cargo Workspace 与 Phase 1 代码骨架。
+1. **开发语言与运行时**：采用 **100% 纯安全 Rust**（基于 `Tokio` + `Hyper 1.x` + `Rustls` 构建单二进制无 GC 数据面与内嵌 `:9090` 管理台，静态编译适配 `airdb/rustbox` 极简容器）。
+2. **双域与 Workspace 实际 Crate 演进（共 20 Crates + 3 Binaries）**：
+   - 草案中的 `ferry-policy` 已定名为 **`crates/ferry-router`**；
+   - 在初版规划之上新增了 **`crates/ferry-audit`**（WORM 哈希链、ICAP 与 Prompt DLP）、**`crates/ferry-trace`**（`FlightRecorder`、RFC 9209 `Proxy-Status`、W3C `Server-Timing` 与 Live Tap）、**`crates/ferry-mirror`**（异步流量镜像与 Shadow Diff）、**`crates/ferry-conn`**（单机 50K 长连接治理）、**`crates/ferry-fingerprint`**（零解密 `JA3`/`JA4`/`JA4H` 与反伪装）以及 **`crates/ferry-tls`**（纯 Rust `ring` 本地 PKI、双向 mTLS 与 HTTPS 回源）；
+   - 三个可执行二进制为 `ferry`、`ferry-ctl` 与 `ferry-fw`（`ferry-control` 分布式集群控制面与 `ferry-keyless` 保留在 Phase 4 路线图中）。
+3. **WAF 引擎**：在 `crates/ferry-waf` 中实现了纯 Rust 无锁 OWASP CRS 风格异常评分引擎、JS Challenge、战时态势（`SecurityPosture`）0ms 联动与 `ferry-fw` 自动封禁。

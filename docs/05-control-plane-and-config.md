@@ -2,6 +2,9 @@
 
 为了兼顾 **Pingap / Gately 的零门槛本地声明式配置** 与 **GoEdge 的大规模集群管控能力**，Ferry 将“配置模型（Schema）”与“配置存储/分发机制（Storage & Control Plane）”彻底解耦。
 
+> [!NOTE]
+> **当前实现对照说明**：本文档保留架构初版设计脉络。在 `v0.1.0`+ 实际落地配置中，Ingress 与 Egress 已按双域对称显式拆分（入站上游规范为 `[ingress.upstreams.*]`，缓存直接挂载于路由 `cache = { storage = ... }`，静态/本地 PKI 证书见 `[tls]` 与 `[certificates.*]`）；集群控制面 `ferry-control`、ACME 与多云 DDNS 属于 Phase 4 集群演进路线图。最新生产可用配置字段请以 [Ingress 配置参考](reference/ingress-config.md)、[Egress 配置参考](reference/egress-config.md) 与 [公共底座配置参考](reference/config-and-dsl.md) 为准。
+
 ---
 
 ## 1. 统一声明式配置模型（FerryConfig）

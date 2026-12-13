@@ -1,6 +1,6 @@
 # 10. Ingress / Egress 双域对称架构与 `ferry-policy` 策略引擎设计
 
-在完成 MVP 落地与工程实践复盘后，Ferry 确立了 **「共享内核层 + Ingress/Egress 双域严格对称 + 独立 `ferry-policy` 泛型策略匹配引擎 + 独立 `ferry-ratelimit` 限流引擎」** 的演进架构。
+在完成 MVP 落地与工程实践复盘后，Ferry 确立了 **「共享内核层 + Ingress/Egress 双域严格对称 + 独立 `ferry-policy`（代码仓定名为 `crates/ferry-router`）泛型策略匹配引擎 + 独立 `ferry-ratelimit` 限流引擎」** 的演进架构。
 
 ---
 

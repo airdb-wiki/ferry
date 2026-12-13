@@ -1,85 +1,101 @@
 # Ferry
 
-> **Ferry**：下一代高性能、双模态（单机开箱即用 / 分布式集群可扩展）统一边缘网关、CDN 与安全代理平台。
+> **Ferry**：双模态（单机开箱即用 / 分布式集群可扩展）、双域隔离（**Ingress 入站反向代理网关** + **Egress 出站正向安全代理**）的高性能统一边缘网关与安全代理平台。
 
-## 从任务开始
+Ferry 在同一二进制内包含两个职责完全独立的业务域，你可以**只用其中之一**，也可以同时启用。阅读文档前请先按流量方向选择入口：
 
-| 你想做什么 | 推荐阅读顺序 |
-| --- | --- |
-| 第一次运行 Ferry | [本机启动](docs/guides/quickstart.md) → [接入上游](docs/guides/reverse-proxy.md) → [演练回滚](docs/guides/reload.md) |
-| 设计流量路径 | [总体架构](docs/02-architecture.md) → [双域策略](docs/10-ingress-egress-and-policy-architecture.md) → [路由治理](docs/07-traffic-governance-and-routing.md) |
-| 评审 AI Agent 的出站权限 | [出口边界](docs/guides/agent-egress.md) → [AI 网关设计](docs/14-ai-agent-gateway-dlp-and-failover.md) |
-| 准备上线 | [缓存验收](docs/guides/cache.md) → [灰度与回退](docs/guides/rollout.md) |
-| 处理线上故障 | [按症状分诊](docs/guides/triage.md) → [耗时分析](docs/runbook-trace-and-timing-analysis.md) |
+## 按流量方向快速进入
 
-编号 01–19 的文章保留原有设计编号，便于查阅历史讨论。设计目标、容量基线和路线图需要结合实际版本与部署环境验证。操作指南单独列出实验前提、预期结果和退出步骤。
+### 方向 A：Ingress 入站域（外部客户端 → 访问你的服务）
+适用场景：反向代理、API 网关、零配置/静态 HTTPS 卸载、双向 mTLS、多租户路由、多级缓存、两级 GSLB 与大模型多上游 Failover（对标 Nginx / BFE / `g3tiles`）。
 
-## 设计来源
+- **动手入门**：[本地跑通首条路由](docs/guides/quickstart.md) → [接入上游源站](docs/guides/reverse-proxy.md) → [开启双向 TLS (mTLS)](docs/guides/mtls.md) → [缓存隔离验收](docs/guides/cache.md)
+- **查阅与排障**：[Ingress 配置参考](docs/reference/ingress-config.md) · [Ingress 状态码与阶段手册 (`ING_*`)](docs/reference/ingress-stages-and-reason-codes.md) · [Ingress 链路排障手册](docs/runbook-ingress-troubleshooting.md)
 
-Ferry 融合了六大开源网络基础设施项目的核心设计哲学（两大工业基石 + 四大现代标杆）：
+### 方向 B：Egress 出站域（你的服务 / Agent / 工作站 → 访问外部互联网）
+适用场景：正向代理、`HTTP CONNECT` 隧道、407 代理鉴权、出网域名/端口白名单、反 SSRF 私网与云元数据阻断、多级 `ProxyChain` 级联、按域名 Selective MITM + AI Prompt DLP（对标 `g3proxy` / 企业出口安全网关）。
 
-- **[Nginx](https://nginx.org/)**：严谨的 11 阶段 HTTP 状态机、背压与缓冲/流式切换（Web 与 AI SSE 兼顾）、连接与带宽精细限速（`limit_conn` / `limit_req` / `limit_rate`）、Slice 分片缓存、幂等重试、`mirror` 镜像与 `ssl_reject_handshake`。
-- **[BFE (Baidu Front End)](https://github.com/bfenetworks/bfe)**：超大规模多租户隔离域（`Product/Tenant` + VIP/Host）、两级路由与预编译 `Condition` 表达式引擎、跨机房两级调度（`Cluster → SubCluster` GSLB）与 `BLACKHOLE` 过载黑洞保护、流量染色（Tagging）及多节点 TLS Session Ticket 轮转。
-- **[GoEdge](https://github.com/TeaOSLab)**：分布式 CDN 集群调度、多级缓存引擎、权限隔离系统防火墙（`firewall-server`）与 L4 真实 IP 透传（TOA / Proxy Protocol）。
-- **[VEY](https://github.com/VEY-OSS/vey)**：严谨的 `Listener → Policy/Audit → Escaper` 三段式抽象、多协议代理与链路编排、Keyless TLS 私钥卸载与极致异步性能。
-- **[Pingap](https://github.com/vicanso/pingap)**：基于 Rust / Pingora 的内存安全数据面、有序可组合插件管线、声明式配置与多后端存储、零停机热重载 / Socket 平滑交接、内置轻量观测面板。
-- **[Gately](https://github.com/wangwanjie/gately)**：单二进制 Local-First 体验、单端口多协议复用、标准化 WAF（OWASP CRS）+ 自动封禁、ACME / DDNS / 内置身份认证（Forward Auth / OIDC / Passkey）。
+- **动手入门**：[出站代理、反 SSRF 与 Prompt DLP 实操](docs/guides/egress-proxy.md) → [AI Agent 出口边界评审](docs/guides/agent-egress.md)
+- **查阅与排障**：[Egress 配置参考](docs/reference/egress-config.md) · [Egress 状态码与阶段手册 (`EGR_*`)](docs/reference/egress-stages-and-reason-codes.md) · [Egress 链路排障手册](docs/runbook-egress-troubleshooting.md)
 
----
+### 公共运维、发布与跨域分诊（双域共用底座）
+- **变更与上线**：[预检、热重载与回滚](docs/guides/reload.md) → [生产灰度、观测与回退](docs/guides/rollout.md)
+- **分诊与参考**：[按症状故障分诊](docs/guides/triage.md) · [`Server-Timing` 耗时拆账指南](docs/runbook-trace-and-timing-analysis.md) · [公共配置、Condition DSL 与 `:9090` API 参考](docs/reference/config-and-dsl.md)
 
-## 核心定位与设计原则
-
-1. **双模态演进（Standalone → Cluster）**
-   - **单机模式（Standalone）**：单二进制启动，内置轻量 Web UI、本地配置存储与 15 分钟实时指标看板，无需 MySQL / Redis / Prometheus，5 分钟内跑通生产级 HTTPS 反向代理 + WAF + 缓存。
-   - **集群模式（Cluster）**：无缝接入控制面（`ferry-control`），支持数百上千边缘节点通过 gRPC 双向流进行配置增量下发、证书同步、DNS 调度与全网封禁联动。
-2. **协议与方向统一（L4 + L7 / 正向 + 反向 + 透明）**
-   - 统一抽象入口监听器（含单端口协议嗅探复用）与出口路由（`Escaper`），同一引擎既能做网站 CDN / API 网关，也能做企业级出口代理、多跳级联与四层转发。
-3. **管线化而非巨石逻辑**
-   - 所有请求处理（真实 IP 还原、认证、WAF、限流、缓存、重写、压缩、回源）均拆解为标准化的有序 `Plugin` 阶段，拒绝数千行耦合的请求处理函数。
-4. **安全最小权限原则**
-   - 数据面进程以非特权用户运行；系统防火墙（`nftables`/`firewalld`）通过独立的 `ferry-fw` 守护进程隔离开来；高敏 TLS 私钥支持通过 `ferry-keyless` 卸载。
-5. **零停机运维**
-   - 区分“热数据变更（路由/上游/插件/证书 → 内存原子热重载）”与“监听端口变更（Socket Handover 平滑交接）”，全流程支持配置预检（`--test`）。
+> **阅读约定**：操作指南单独列出实验前提、预期结果和退出步骤；参考手册按 Ingress、Egress 与公共底座分册编写；编号 01–20 的设计档案保留原有编号以便查阅架构演进历史，其中的设计目标、容量基线和路线图需结合实际版本与部署环境验证。
 
 ---
 
-## 设计文档目录
+## 文档分类目录
 
-| 编号 | 文档 | 核心内容 |
+### 1. Ingress 入站域专册（反向代理 · API 网关 · CDN · 双向 mTLS）
+
+| 类别 | 文档 | 核心内容 |
 | :--- | :--- | :--- |
-| 01 | [参考项目深度拆解与取舍矩阵](docs/01-references-analysis.md) | 横向拆解 Nginx、BFE、GoEdge、VEY、Pingap、Gately 六大标杆的架构亮点与短板，明确 Ferry 融合取舍 |
-| 02 | [总体架构设计](docs/02-architecture.md) | 单机/集群双模态拓扑、核心进程拆分、五层正交分层与架构不变量 |
-| 03 | [数据面核心设计](docs/03-data-plane-design.md) | 协议复用监听器、全周期 11 钩子插件管线、Escaper 出口编排、多级缓存与零停机重载 |
-| 04 | [安全与 WAF 架构设计](docs/04-security-and-waf.md) | 租户隔离防护、CRS 规则引擎、人机挑战、内置认证网关、TLS 防扫源/Ticket 轮转/Keyless 与 `ferry-fw` |
-| 05 | [控制面、配置与可观测性设计](docs/05-control-plane-and-config.md) | 统一声明式 Schema、多存储后端、gRPC 增量同步、Nginx/BFE/GoEdge 配置映射与内嵌 UI/Metrics |
-| 06 | [技术栈选型、目录结构与演进路线](docs/06-tech-stack-and-roadmap.md) | Rust/Go 选型权衡、Cargo Workspace 规划与 MVP → 集群化的四阶段路线图 |
-| 07 | [路由、条件引擎与高级流量治理设计](docs/07-traffic-governance-and-routing.md) | BFE 风格多租户（Tenant/VIP）、Condition DSL 表达式、两级 GSLB/SubCluster 与 `BLACKHOLE` 保护、安全重试/染色/镜像 |
-| 08 | [性能工程、背压流控与核心协议规范](docs/08-performance-reliability-and-protocols.md) | Nginx 风格缓冲/SSE 流式切换、全链路超时矩阵、`limit_rate` 带宽整形、动态 DNS、核心协议草案与 Benchmark SLA |
-| 09 | [合规与审计架构设计](docs/09-compliance-and-audit.md) | 留痕/在线审查解耦、PII 脱敏与 WORM 防篡改哈希链、ICAP (RFC 3507) + gRPC ExtProc 双协议外审、控制面三权分立 |
-| 10 | [Ingress / Egress 双域对称架构与 `ferry-policy` 设计](docs/10-ingress-egress-and-policy-architecture.md) | `ferry-ingress`/`ferry-upstream` 与 `ferry-egress`/`ferry-escaper` 双域拆分、`ferry-policy` 纯泛型索引引擎、`ferry-ratelimit` 与双页面 Dashboard |
-| 11 | [品牌视觉与 AGW 图标设计规范](docs/11-brand-and-icon-design.md) | AGW（Agent Gateway · Agent Going Well）默认 `favicon.svg` 的设计寓意、配色 Token 与工程引用规范 |
-| 12 | [红蓝对抗与攻防演练架构设计](docs/12-red-blue-exercise-design.md) | 四级战时态势一键切换（`SecurityPosture`）、欺骗蜜罐与焦油坑（Honeypot/Tarpit）、Egress 出口杀伤链阻断与 `ferry-ctl drill` 紫军自检 |
-| 13 | [全链路可观测性与深度排障架构设计](docs/13-observability-and-tracing-design.md) | Ingress/Egress 统一黑匣子（`FlightRecorder`）、多层级联追踪与防环路、RFC 9209 `Proxy-Status` / W3C `Server-Timing`、X 光透视、受控 Live Tap 与 `ferry-ctl trace/trace-token/tap` |
-| 14 | [AI Agent 网关架构设计：Prompt DLP、TPM/RPM 配额与多模型 Failover](docs/14-ai-agent-gateway-dlp-and-failover.md) | 出境敏感数据防泄漏（Luhn/Mod11-2 数学校验 + 原位脱敏 + `ferry-audit` WORM 哈希链）、双桶 Token 回冲限流与跨厂商优先级自动 Failover |
-| 15 | [生产级运行时增强：连接池、控制面 RBAC、Shadow Diff、WebSocket、L4、动态压缩与路径规范化](docs/15-production-runtime-rbac-l4-and-mirror.md) | `HttpKeepAlivePool` 连接池、`:9090` 四角色 RBAC、`ferry-mirror` 主影比对、WebSocket `101 Upgrade`、L4 TCP/UDP 流代理、`Zstd`/`Brotli`/`Gzip` 压缩与 `merge_slashes` 防绕过路径规范化 |
-| 16 | [长连接治理与 `ferry-conn` 架构设计（单节点 5 万级基线）](docs/16-long-connection-and-ferry-conn-design.md) | 50K 甜点位选型、`SocketTuner` 保活、四级水位 `ConnAdmission`、`DashMap` 实时连接表与秒级踢流、`ManagedRelay`（WebSocket/SSE/CONNECT/L4）及 `DrainCoordinator` 优雅排空 |
-| 17 | [多维流量与设备指纹治理架构设计（`crates/ferry-fingerprint`）](docs/17-traffic-and-device-fingerprinting-design.md) | `PrefixedStream` 零拷贝 `ClientHello` 嗅探（Ingress TLS + Egress `CONNECT` 零解密）、`JA3`/`JA4`/`JA4H`、UA/TLS 伪装与域前置检测、`fp.*` DSL 与按 `JA4` 限流 |
-| 18 | [`crates/ferry-tls` 统一 TLS、本地 PKI、双向 mTLS 与 HTTPS 回源治理架构设计](docs/18-zero-config-tls-and-local-ca-design.md) | 独立 `ferry-tls` Crate：纯 Rust `ring` ECDSA P-256 本地 Root CA 与动态按需 SNI、X.509 到期盘点与 Prometheus 预警、入站/出站 mTLS、`scheme = "https"` 加密回源与 `ferry-ctl cert` 四板斧 |
-| 19 | [终端与全栈出站治理架构设计：SOCKS5 多协议复用、本机进程归属识别与按域名 Selective MITM DLP](docs/19-workstation-egress-socks5-process-and-mitm-dlp.md) | `:1080` SOCKS5 与 `protocol = "auto"` 单端口多协议嗅探、macOS `libproc`/Linux `/proc` + 32-PID MRU 本机进程归属（`Cursor(4182)`/`proc.*` DSL）、Apple 硬豁免按域名 Selective MITM 与 AI Prompt DLP 原位脱敏 |
-
-### 运维排障手册（Runbooks）
-
-| 域 | 手册 | 覆盖场景 |
-| :--- | :--- | :--- |
-| Ingress | [Ingress 链路排障手册](docs/runbook-ingress-troubleshooting.md) | 400 非法路径、403 WAF/ACL/DLP/指纹拦截、404 路由未命中、421 域前置、429 限流/TPM/挑战、502/503/504 上游/连接上限/摘流与多层 Ingress 级联排障 |
-| Egress | [Egress 链路排障手册](docs/runbook-egress-troubleshooting.md) | 407 代理鉴权、403 策略/域名/端口/反 SSRF 拦截、IPv6 字面量、502/504 DNS 与 `ProxyChain` 父代理故障、外泄审计统计与多层 Egress 隧道排障 |
-| 双域通用 | [`Server-Timing` 与黑匣子耗时拆账排障指南](docs/runbook-trace-and-timing-analysis.md) | 五段式耗时拆账法、HTTP/HTTPS `CONNECT` X 光染色实操、真实 `Server-Timing` 逐项解读、各阶段飙升根因速查表、多跳专线 RTT 计算与三种可视化看图方式 |
+| 操作指南 | [本地入门：跑通第一条路由](docs/guides/quickstart.md) | 零外部依赖在本地编译、预检并验证管理面 `/ping` 与首条直返路由 |
+| 操作指南 | [反向代理：让请求到达上游](docs/guides/reverse-proxy.md) | 接入独立上游源站，对比直连、代理与直返三条路径 |
+| 操作指南 | [双向 TLS（mTLS）：客户端验签与加密回源](docs/guides/mtls.md) | 演练入站 `require`/`optional` + 按证书 CN 授权、防伪造身份头清洗、出站 mTLS 回源与双 CA 无损轮换 |
+| 操作指南 | [缓存验收：如何证明用户拿到了正确的内容](docs/guides/cache.md) | 验证公共复用、语言/租户隔离、主动失效与陈旧窗口计算 |
+| 参考手册 | [Ingress 入站域配置参考手册](docs/reference/ingress-config.md) | `[ingress.listeners.*]`（含 TLS/mTLS/`slash_mode`）、`[ingress.tenants.*]`、`[ingress.routes.*]`、`[ingress.upstreams.*]`、`[certificates.*]` 与 `[storages.*]` 全字段定义 |
+| 参考手册 | [Ingress 入站域任务阶段与状态码参考手册](docs/reference/ingress-stages-and-reason-codes.md) | 纯入站 `ING_*` 五大类状态码、WebSocket/SSE `close_reason`、入站 8 阶段 `StageSpan` 对照与 `stage + reason` 定责案例 |
+| 排障手册 | [Ingress 链路排障手册](docs/runbook-ingress-troubleshooting.md) | TLS/mTLS 握手直接断开、400/421 路径与域前置、403 WAF/ACL/指纹、404 路由未命中、429 限流/TPM、502/503/504 上游与多层 Ingress 级联排障 |
 
 ---
 
-## 当前状态
+### 2. Egress 出站域专册（正向代理 · 反 SSRF · ProxyChain · Selective MITM DLP）
 
-代码仓库 `/opt/src/github.com/TeaOSLab/ferry` 已正式发布 **`v0.1.0`（20 Crates + 3 Binaries：`ferry`、`ferry-ctl`、`ferry-fw`）**，已完成落地：
-- **双域对称、四层统一数据面、独立 `ferry-tls` 与 5 万级长连接底座**：**`ferry-tls` 统一 TLS 与本地 PKI 引擎**（零 `openssl` 依赖自动签发 Local Root CA 与按需 SNI 开启 `:8443` HTTPS、全站证书到期剩余天数盘点、入站/出站双向 mTLS 与 `scheme = "https"` 加密回源）、`ferry-ingress`（HTTP/1.1、HTTP/2、WebSocket `101 Upgrade`、`merge_slashes` 路径防绕过规范化）+ `ferry-upstream`（两级 GSLB / `BLACKHOLE` / `priority_failover`）、`ferry-egress` + `ferry-escaper`（`HTTP CONNECT` / 明文 HTTP / IPv6 / 反 SSRF / 多跳 `ProxyChain`）、L4 TCP/UDP 透明流代理（`[streams.*]` + `PROXY protocol v1`）、**`ferry-conn` 单节点 5 万级长连接治理引擎**（`SocketTuner` 保活、四级并发准入 + 85% 软水位、`ConnRegistry` 实时在途流量表与 `ferry-ctl conn kill/drain` 精准强杀/优雅摘流）、共享 LIFO `HttpKeepAlivePool` 连接池及 `Zstd`/`Brotli`/`Gzip` 动态压缩。
-- **多维流量/设备指纹、AI Agent 安全、红蓝对抗与合规审计**：**`ferry-fingerprint` 被动指纹引擎**（`PrefixedStream` 零拷贝 `ClientHello` `JA3`/`JA4`、Egress `CONNECT` 零解密首包嗅探、HTTP `JA4H`、UA/TLS 伪装与 `421` 域前置阻断、`fp.*` DSL 与按 `JA4` 限流）、`ferry-waf` 评分引擎、4 级战时安全态势（`SecurityPosture` 0ms 原子切换）、欺骗蜜罐与焦油坑（`HoneypotPlugin`）、`ferry-ctl drill` 紫军自检、Prompt / 敏感数据出境 DLP（`block`/`mask`/`audit_only` 联动 `ferry-audit` SHA-256 WORM 哈希链与 ICAP）及双桶 TPM/RPM Token 回冲限流。
-- **全链路可观测、流量镜像与生产控制面**：`ferry-trace`（500 条环形 `FlightRecorder`、`Safe`/`Verbose` RFC 9209 `Proxy-Status`、W3C `Server-Timing`、`ferry-ctl trace / trace-token / tap` 实时流式抓包）、`ferry-mirror`（多目标流量镜像与零延迟异步 Shadow Diff）、内嵌三视图 Dashboard（`:9090` + 四角色 RBAC + `/ping` `pong\n`/`draining\n` 探针）、GitHub Actions CI 与 `airdb/rustbox` 双架构静态 musl 容器部署。
+| 类别 | 文档 | 核心内容 |
+| :--- | :--- | :--- |
+| 操作指南 | [出站代理入门：跑通正向代理、反 SSRF 与 Prompt DLP](docs/guides/egress-proxy.md) | 纯 Egress 配置启动、`/api/egress/simulate` 免流量预检、域名白名单、反 SSRF `169.254.169.254` 阻断与 Prompt 密钥自动脱敏 |
+| 操作指南 | [Agent 出口：谁能阻止一次误发](docs/guides/agent-egress.md) | 梳理沙箱、Agent 宿主与外部工具三类出口控制边界及合成数据验收依据 |
+| 参考手册 | [Egress 出站域配置参考手册](docs/reference/egress-config.md) | `[egress.listeners.*]`、`[egress.policies.*]`、`[egress.escapers.*]`（`direct`/`proxy_chain`/`deny`）与 `[egress.mitm]`（Apple 三道硬豁免护栏）全字段定义 |
+| 参考手册 | [Egress 出站域任务阶段与状态码参考手册](docs/reference/egress-stages-and-reason-codes.md) | 纯出站 `EGR_*` 五大类状态码、隧道 `close_reason`、明文/密文/Selective MITM 三条路径阶段对照与多跳父代理（Peer）定责案例 |
+| 排障手册 | [Egress 链路排障手册](docs/runbook-egress-troubleshooting.md) | 407 代理鉴权、403 域名/端口/反 SSRF/Prompt DLP 拦截、Selective MITM 根证书信任与 Apple 硬豁免验证、IPv6 字面量、502/504 DNS 与 `ProxyChain` 故障 |
+
+---
+
+### 3. 公共底座、发布与跨域排障（Shared Platform）
+
+| 类别 | 文档 | 核心内容 |
+| :--- | :--- | :--- |
+| 操作指南 | [变更演练：预检、热重载与回滚](docs/guides/reload.md) | 验证 `--test` 拒绝错误引用、`SIGHUP` 热切换与已知可用配置回退 |
+| 操作指南 | [生产发布：灰度、观测与回退](docs/guides/rollout.md) | 建立对照组判断 5xx 差值并按固定顺序执行生产回退 |
+| 操作指南 | [故障分诊：从症状找到手册](docs/guides/triage.md) | 先区分 Ingress 与 Egress 方向，再按 HTTP 状态码或延迟症状进入对应专册 |
+| 参考手册 | [公共底座配置、Condition DSL 与控制面接口参考](docs/reference/config-and-dsl.md) | 全局底座块（`[admin]`/`[tls]`/`[connections]`/`[fingerprint]`/`[trace]`/`[audit]`/`[streams.*]`）、插件列表、标注适用域的 Condition DSL 字典、`X-Ferry-Trace` `0..3` 与 `:9090` RBAC 权限表 |
+| 参考手册 | [任务生命周期阶段与状态码总导航](docs/reference/task-stages-and-reason-codes.md) | `ING_*` 与 `EGR_*` 双专册分流入口、RFC 9209 `Safe`/`Verbose` 公共脱敏规则与跨两域 `trace_id` 关联机制 |
+| 排障手册 | [`Server-Timing` 与黑匣子耗时拆账排障指南](docs/runbook-trace-and-timing-analysis.md) | 五段式耗时拆账法、HTTP/HTTPS `CONNECT` X 光染色实操、各阶段飙升根因速查表与跨跳专线 RTT 计算 |
+
+---
+
+### 4. 架构设计演进档案（RFC 01–20）
+
+| 编号 | 所属域 | 文档 | 核心内容 |
+| :--- | :--- | :--- | :--- |
+| 01 | 总体与双域 | [参考项目深度拆解与取舍矩阵](docs/01-references-analysis.md) | 横向拆解 Nginx、BFE、GoEdge、VEY、Pingap、Gately 六大标杆的架构亮点与取舍 |
+| 02 | 总体与双域 | [总体架构设计](docs/02-architecture.md) | 单机/集群双模态拓扑、核心进程拆分、五层正交分层与架构不变量 |
+| 03 | 总体与双域 | [数据面核心设计](docs/03-data-plane-design.md) | 协议复用监听器、插件管线、Escaper 出口编排、多级缓存与零停机重载 |
+| 04 | 公共安全 | [安全与 WAF 架构设计](docs/04-security-and-waf.md) | 租户隔离防护、CRS 评分引擎、人机挑战、内置认证、TLS 防扫源与 `ferry-fw` |
+| 05 | 控制面 | [控制面、配置与可观测性设计](docs/05-control-plane-and-config.md) | 声明式 Schema、多存储后端、配置映射与内嵌 UI/Metrics |
+| 06 | 总体与双域 | [技术栈选型、目录结构与演进路线](docs/06-tech-stack-and-roadmap.md) | Rust 选型权衡、Cargo Workspace 规划与演进路线图 |
+| 07 | **Ingress** | [路由、条件引擎与高级流量治理设计](docs/07-traffic-governance-and-routing.md) | BFE 风格多租户（Tenant/VIP）、Condition DSL、两级 GSLB/SubCluster、`BLACKHOLE` 与重试/镜像 |
+| 08 | 总体与双域 | [性能工程、背压流控与核心协议规范](docs/08-performance-reliability-and-protocols.md) | 缓冲/SSE 流式切换、全链路超时矩阵、带宽整形与性能基线 |
+| 09 | 公共安全 | [合规与审计架构设计](docs/09-compliance-and-audit.md) | PII 脱敏、WORM 防篡改哈希链、ICAP 外审与控制面三权分立 |
+| 10 | 总体与双域 | [Ingress / Egress 双域对称架构设计](docs/10-ingress-egress-and-policy-architecture.md) | `ferry-ingress`/`ferry-upstream` 与 `ferry-egress`/`ferry-escaper` 彻底解耦与双视图 Dashboard |
+| 11 | 控制面 | [品牌视觉与 AGW 图标设计规范](docs/11-brand-and-icon-design.md) | AGW（Agent Gateway · Agent Going Well）`favicon.svg` 设计与配色规范 |
+| 12 | 公共安全 | [红蓝对抗与攻防演练架构设计](docs/12-red-blue-exercise-design.md) | 四级战时态势（`SecurityPosture`）、蜜罐/Tarpit、出口杀伤链阻断与 `ferry-ctl drill` |
+| 13 | 公共观测 | [全链路可观测性与深度排障架构设计](docs/13-observability-and-tracing-design.md) | `FlightRecorder` 黑匣子、多跳防环、RFC 9209 `Proxy-Status`、W3C `Server-Timing` 与 Live Tap |
+| 14 | 双域 AI 网关 | [AI Agent 网关架构设计：Prompt DLP、TPM/RPM 配额与多模型 Failover](docs/14-ai-agent-gateway-dlp-and-failover.md) | 敏感数据防泄漏（原位脱敏 + WORM 审计链）、双桶 Token 回冲限流与多模型优先级自动切换 |
+| 15 | 公共底座 | [生产级运行时增强：连接池、RBAC、Shadow Diff、WebSocket、L4 与压缩](docs/15-production-runtime-rbac-l4-and-mirror.md) | `HttpKeepAlivePool`、`:9090` 四角色 RBAC、`ferry-mirror`、WebSocket `101`、L4 TCP/UDP、动态压缩与 `merge_slashes` |
+| 16 | 公共底座 | [长连接治理与 `ferry-conn` 架构设计（单节点 5 万级基线）](docs/16-long-connection-and-ferry-conn-design.md) | `SocketTuner` 保活、四级水位 `ConnAdmission`、`ConnRegistry` 秒级踢流、`ManagedRelay` 与 `DrainCoordinator` |
+| 17 | 公共安全 | [多维流量与设备指纹治理架构设计（`crates/ferry-fingerprint`）](docs/17-traffic-and-device-fingerprinting-design.md) | `PrefixedStream` 零拷贝 `ClientHello` 嗅探、`JA3`/`JA4`/`JA4H`、UA/TLS 伪装与域前置检测 |
+| 18 | 公共安全 / **Ingress** | [`crates/ferry-tls` 统一 TLS、本地 PKI、双向 mTLS 与 HTTPS 回源架构设计](docs/18-zero-config-tls-and-local-ca-design.md) | 纯 Rust `ring` ECDSA P-256 本地 Root CA 与动态 SNI、X.509 到期盘点、入站/出站 mTLS 与 `scheme = "https"` 回源 |
+| 19 | **Egress** | [终端与全栈出站治理架构设计：SOCKS5、本机进程归属与 Selective MITM DLP](docs/19-workstation-egress-socks5-process-and-mitm-dlp.md) | `:1080` SOCKS5 与 `protocol = "auto"` 多协议嗅探、本机进程归属（`Cursor(4182)`）、Apple 硬豁免按域名 Selective MITM 与 Prompt DLP |
+| 20 | 公共底座 | [扩展性架构取舍与演进规范：三层扩展梯队、`ForwardAuth` 与受控轻量 Wasm 沙箱](docs/20-extensibility-forward-auth-and-wasm-design.md) | 为何不照搬 Cloudflare Workers、重型 Wasm 四大生产陷阱、`ForwardAuth` 高性价比外接鉴权与 `--features wasm` 零 JIT 受控沙箱红线 |
+
+---
+
+## 设计来源与当前代码状态
+
+Ferry 融合了 [Nginx](https://nginx.org/)（阶段化状态机与流式/缓冲切换）、[BFE](https://github.com/bfenetworks/bfe)（多租户与两级 GSLB / Condition DSL）、[GoEdge](https://github.com/TeaOSLab)（多层缓存与隔离防火墙 `ferry-fw`）、[VEY / G3](https://github.com/VEY-OSS/vey)（`Listener → Policy/Audit → Escaper` 出站三段式抽象与阶段状态模型）、[Pingap](https://github.com/vicanso/pingap)（Rust 内存安全插件管线与热重载）及 [Gately](https://github.com/wangwanjie/gately)（单二进制开箱即用体验）六大项目的设计思想。
+
+源码仓库 [airdb/ferry](https://github.com/airdb/ferry)（本地路径 `/opt/src/github.com/airdb/ferry`）已发布 **`v0.1.0`** 并推进 **`v0.2.0-alpha.1`**（20 Crates + 3 Binaries：`ferry`、`ferry-ctl`、`ferry-fw`），Ingress 入站域、Egress 出站域（含按域名 Selective HTTPS MITM + Apple 三道硬豁免护栏 + AI Prompt DLP）及公共安全/长连接/TLS/指纹/观测底座均已落地并配套端到端测试。

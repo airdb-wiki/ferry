@@ -134,5 +134,37 @@ upstream = "ping"
 | `GET /api/tls/ca.crt` | 直接导出运行中节点（或 Docker 容器）的 Local Root CA PEM 证书 |
 | `ferry-ctl cert status` | 终端打印节点 TLS 状态与全部证书剩余有效期表格 |
 | `ferry-ctl cert export-ca -o ferry-local-ca.crt` | 一键拉取根证书并打印 `curl --cacert` 与 macOS / Linux 系统信任安装命令 |
-| `ferry-ctl cert init --dir ./certs -d api.example.com` | 零 `openssl` 依赖离线签发静态 Root CA + 服务端 PEM 证书对 |
+| `ferry-ctl cert init --dir ./certs -d api.example.com` | 零 `openssl` 依赖离线签发静态 Root CA + 服务端 PEM 证书对（`EKU=serverAuth`） |
 | `ferry-ctl cert inspect ./certs/server.crt` | 零 `openssl` 依赖离线解析任意 PEM/DER 证书的 CN、Issuer、SAN、指纹与剩余天数 |
+
+---
+
+## 6. 零信任双向 mTLS 端到端时序、信任边界与证书轮换
+
+```mermaid
+sequenceDiagram
+    participant C as 调用方客户端 (Client Cert)
+    participant ING as Ferry Ingress (:8443)<br/>WebPkiClientVerifier
+    participant DSL as 路由 & Condition DSL<br/>has_tag("mtls:verified")
+    participant POOL as UpstreamTlsConnector<br/>& HttpKeepAlivePool
+    participant BE as 上游后端服务 (:8443)<br/>要求 Outbound mTLS
+
+    C->>ING: 1. TLS 1.3 ClientHello + Certificate (EKU=clientAuth)
+    ING->>ING: 2. 校验 client_ca_path 证书链与有效期<br/>(require 模式失败直接发 TLS Alert 断连)
+    C->>ING: 3. HTTP 请求 (即使伪造 X-Ferry-Client-Cert-Cn)
+    ING->>ING: 4. 强制剥离外部同名头，按实测证书注入<br/>x-ferry-client-cert-cn / sha256 + 标签 mtls:verified
+    ING->>DSL: 5. 评估路由与 CN 白名单 Condition
+    DSL->>POOL: 6. 检出已加密热连接 (reused=true) 或发起出站 mTLS
+    POOL->>BE: 7. 校验后端证书 (tls_ca_path + SNI)<br/>并出示网关客户端证书 (tls_client_cert_path)
+    BE-->>C: 8. 返回响应（后台主动探活 /ping 走相同 mTLS 通道）
+```
+
+### 6.1 三个关键安全与运维设计约束
+
+1. **身份头防伪造不变量（Header Cleansing Invariant）**：
+   - `ferry-ingress` 在所有监听器（包括未开启 TLS 的 `:8080` 明文监听器和 `client_auth = "optional"` 的无证请求）入口处无条件移除客户端传入的 `x-ferry-client-cert-cn` 与 `x-ferry-client-cert-sha256`；后端服务只要确保自身仅接收来自 Ferry 的内网流量，即可直接信任这两个请求头中的身份。
+2. **主动健康检查与业务回源共用同一 `UpstreamTlsConnector`**：
+   - 当 `[ingress.upstreams.<name>]` 开启 `scheme = "https"` 与 `tls_client_cert_path` / `tls_client_key_path` 时，后台主动探活任务（`probe_upstream`）同样出示该客户端证书并校验后端证书 `SNI`，避免出现“业务请求要求 mTLS，而探活因未带客户端证书把健康后端全部误判摘除”的割裂问题。
+3. **当前能力边界说明**：
+   - **已支持**：`ferry-ingress` 入站 mTLS（`none` / `optional` / `require` + 双 CA Bundle 热重载轮换）以及 `ferry-upstream`（`UpstreamPool`）出站 HTTPS / WSS 回源 mTLS；`ferry-tls::LocalRootCa::issue_client_cert` 已提供 Rust 层 `EKU=clientAuth` 签发能力。
+   - **后续演进项**：Egress 正向代理域 `ProxyChain` 父级代理之间的出站 mTLS 连接，以及在 `ferry-ctl cert` CLI 中直接暴露离线签发客户端证书子命令（当前离线演练见[双向 TLS 实操指南](guides/mtls.md)）。

@@ -1,7 +1,7 @@
 # `Server-Timing` 与黑匣子耗时拆账排障指南（Trace & Timing Analysis）
 
 > **核心目标**：面对“接口变慢、偶发超时、业务方质疑代理网关拖慢速度、跨多层代理不知卡在哪一跳”等高频场景，利用 Ferry（`ferry-trace`）输出的 **W3C `Server-Timing`**、**RFC 9209 `Proxy-Status`** 与 **`FlightRecorder` 黑匣子**，在 **10 秒内完成毫秒级耗时拆账与精准定责**。
-> **关联文档**：[13-observability-and-tracing-design.md](13-observability-and-tracing-design.md) · [Ingress 排障手册](runbook-ingress-troubleshooting.md) · [Egress 排障手册](runbook-egress-troubleshooting.md)
+> **关联文档**：[状态码与阶段参考手册](reference/task-stages-and-reason-codes.md) · [13-observability-and-tracing-design.md](13-observability-and-tracing-design.md) · [Ingress 排障手册](runbook-ingress-troubleshooting.md) · [Egress 排障手册](runbook-egress-troubleshooting.md)
 
 ---
 
@@ -50,7 +50,8 @@ curl -v -x http://127.0.0.1:3128 --proxy-header "X-Ferry-Trace: 2" https://ifcon
 ```
 
 > [!IMPORTANT]
-> 测试 `https://` 出站代理时，`curl -H` 的请求头是在 TLS 隧道建立后发给目标源站的，代理看不到；发给代理 `CONNECT` 阶段的染色头必须使用 **`--proxy-header "X-Ferry-Trace: <1|2|3>"`**。
+> - **默认零解密 `CONNECT` 密文隧道**：`curl -H` 的请求头是在 TLS 隧道建立后发给目标源站的，代理看不到；发给代理 `CONNECT` 握手阶段的染色头必须使用 **`--proxy-header "X-Ferry-Trace: <1|2|3>"`**。
+> - **Selective MITM 按需解密域名**（开启 `[egress.mitm]` 且目标命中 `mitm_domains`）：Ferry 会终止并重加密 TLS，此时直接传内层 **`-H "X-Ferry-Trace: <1|2|3>"`** 即可在 HTTPS 响应头中看到内层 `mitm_http_parse`、`plugin_body:*`（Prompt DLP）与 `https_forward` 耗时。
 
 ### 2.3 同一接口在 Level `0` → `1` → `2` → `3` 下的真实响应头渐进对比
 
@@ -224,7 +225,7 @@ RFC 9209 规定 `Proxy-Status` 是一个按回包顺序排列的列表：**最�
 
 ---
 
-## 6. 告别肉眼读长字符串：3 种可视化查看方式
+## 6. 告别肉眼读长字符串：4 种可视化查看方式
 
 ### 方式一：内置 Web Dashboard 黑匣子甘特图（最直观）
 浏览器访问 **`http://127.0.0.1:9090/traces`**（顶部点击 `Traces 黑匣子` 标签页）：

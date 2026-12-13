@@ -97,7 +97,7 @@ pub trait HttpPlugin: Send + Sync {
 - 每个 `Route`（或 `Tenant` / `Listener` 全局）通过有序数组声明插件链，且任意插件均支持绑定 **Condition DSL 触发条件**（详见 [07. 路由、条件引擎与高级流量治理设计](07-traffic-governance-and-routing.md)），例如：`plugins = ["ip_acl", "waf_crs", "rate_limit", "oidc_auth", "cache", "zstd_compress"]`。
 - 支持 **短路响应（Short-Circuit）**：WAF 拦截、认证跳转、缓存命中、黑洞降级或静态文件响应均直接结束上游流程，但仍保证进入 `on_response_filter`（可选）与 `on_logging` 钩子，确保审计与指标不遗漏。
 - 支持 **Buffered vs Streaming 缓冲切换**：常规 Web/API 默认开启有界缓冲隔离慢客户端，SSE / AI LLM / gRPC Streaming 路由关闭缓冲实现逐块实时 `flush`（详见 [08. 性能工程、背压流控与核心协议规范](08-performance-reliability-and-protocols.md)）。
-- 预留 **Wasm / 脚本扩展插件**：后续以沙箱化 Wasm（替代重量级 V8）承载用户自定义边缘逻辑。
+- 预留 **三层自定义扩展机制（`ForwardAuth` 外接鉴权 + 可选受控 Wasm 沙箱）**：遵循“不照搬重型 Serverless V8/JIT、优先轻量 `ForwardAuth`、按需 `--features wasm` 开启零 JIT 纯计算沙箱与 `Fuel` 双熔断”原则，完整取舍与红线规范详见 [20. 扩展性架构取舍与演进规范](20-extensibility-forward-auth-and-wasm-design.md)。
 
 ---
 
