@@ -21,11 +21,11 @@ flowchart LR
 
 ---
 
-## 2. 如何发起一次分级单请求 X 光 Trace？（`X-Ferry-Trace: 0 | 1 | 2 | 3`）
+## 2. 如何发起一次分级单请求 X 光 Trace？（`X-Ferry-Trace: 0 | 1 | 2 | 3 | 4`）
 
-为保证高并发生产环境零额外开销且响应头干净清爽，Ferry 默认只对 **4xx/5xx、被拦截请求、慢请求（≥ 500ms）** 自动录制黑匣子；对于日常流量与按需排障，支持类似 `ssh -v` / `-vv` / `-vvv` 的 **四级渐进式 `X-Ferry-Trace` 诊断等级**：**数值每加 1，多揭开一层内部决策信息**。
+为保证高并发生产环境零额外开销且响应头干净清爽，Ferry 默认只对 **4xx/5xx、被拦截请求、慢请求（≥ 500ms）** 自动录制黑匣子；对于日常流量与按需排障，支持类似 `ssh -v` / `-vv` / `-vvv` 的 **五级渐进式 `X-Ferry-Trace` 诊断等级**：**数值每加 1，多揭开一层内部决策信息**。
 
-### 2.1 四级 `X-Ferry-Trace` 输出等级对照表
+### 2.1 五级 `X-Ferry-Trace` 输出等级对照表
 
 | 等级 | 请求头写法 | 额外返回的响应头 | 什么时候用这一级？ |
 | :---: | :--- | :--- | :--- |
@@ -33,8 +33,9 @@ flowchart LR
 | **`1`**<br/>*(轻量耗时)* | `-H "X-Ferry-Trace: 1"` | `x-request-id` + **`x-trace-id`** + **`proxy-status`**（含 `next-hop="..."`） + 精简 **`server-timing`**（无 `;desc`） | **90% 日常慢请求拆账**、确认多跳转发路径与 `next-hop`，屏幕最清爽 |
 | **`2`**<br/>*(选路与连接池)* | `-H "X-Ferry-Trace: 2"` | Level `1` 全部 + `server-timing` 附带 **`;desc="..."`** + **`x-ferry-diag`**（租户/路由/策略/子集群/连接复用 `reused\|new`/重试/缓存/缓冲模式） | 查**命中了哪条路由、走了哪个子集群、连接池有没有复用、是否误配 `buffered`** |
 | **`3`**<br/>*(指纹与规则树)* | `-H "X-Ferry-Trace: 3"` | Level `2` 全部 + **`x-ferry-diag-client`**（真实 IP 来源、Geo、`JA4`/`JA4H` 设备指纹与异常项） + **`x-ferry-diag-match`**（逐条规则跳过原因 + Egress `dns=[...]` 解析 IP） | 查**为什么没命中预期路由、XFF 真实 IP 是否还原错、指纹是否触发反伪装、DNS 解析出了哪个 IP** |
+| **`4`**<br/>*(底层网络/DNS/TLS)* | `-H "X-Ferry-Trace: 4"` | Level `3` 全部 + **`x-ferry-diag-net`**（DNS 解析器名 / `strategy` / 缓存 `HIT\|MISS`、出口 `iface`/`bind_ip`、TLS 模式 `passthrough\|mitm(in_process\|remote)\|bypass_pinned` 与实际拨号地址） | 查**自定义 DNS 缓存是否命中、多网卡出口绑定、`ferry-fcgen` / MITM 模式与底层拨号细节** |
 
-### 2.2 三类代理场景的 `curl` 触发命令（可将 `1` 替换为 `2` 或 `3`）
+### 2.2 三类代理场景的 `curl` 触发命令（可将 `1` 替换为 `2`、`3` 或 `4`）
 
 ```bash
 # 场景 A：Ingress 反向代理 / API 网关（Level 1 精简耗时 / Level 2 选路决策 / Level 3 全量规则树）
@@ -161,6 +162,15 @@ curl -v -x http://127.0.0.1:3128 --proxy-header "X-Ferry-Trace: 2" https://ifcon
 - **怎么读**：
   - `X-Ferry-Diag-Client`：给出客户端真实源 IP（`192.168.172.1(direct)`）、Geo、认证用户、客户端家族（`fp=curl(cli)`）、`CONNECT` 明文 HTTP 请求的 **JA4H 指纹**（`co`=CONNECT、`11`=HTTP/1.1、`nn`=无 Cookie/Referer、`03`=3 个头）及指纹异常标记（`anom=-`）；因 `CONNECT` 阶段尚未进入 TLS 握手，此时 `ja4=-`（隧道建立后的被动 TLS 嗅探指纹异步写入黑匣子）。
   - `X-Ferry-Diag-Match`：给出完整的策略匹配轨迹（`public_apis:matched`）与 DNS 解析 IP 列表。
+
+#### Level 4：增加底层网络、DNS 缓存命中与 TLS 模式画像（`--proxy-header "X-Ferry-Trace: 4"`）
+```http
+< X-Ferry-Diag-Net: dns=resolver(prefer_ipv4),HIT egress=default tls=passthrough dialed=66.241.124.125:443
+```
+- **怎么读**：
+  - `dns=resolver(prefer_ipv4),HIT`：直接确认本次走了自定义 `[egress.dns.resolver]`、策略为 `prefer_ipv4`，且命中了内存 TTL 缓存（`HIT`；首次冷查询显示 `MISS`，未配自定义 DNS 时显示 `system`）。
+  - `egress=default`：出口网卡/源 IP 绑定状态（配置了 `[egress.escapers.interface]` 时显示 `iface=eth0` 或 `iface=eth0,bind=...`）。
+  - `tls=passthrough`：当前 TLS 模式（`passthrough` 密文直通、`mitm(in_process)` / `mitm(remote)` 选择性解密、`bypass_pinned` Apple 硬豁免、`plain` 明文 HTTP）。
 
 ---
 
