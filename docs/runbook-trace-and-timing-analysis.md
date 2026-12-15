@@ -113,6 +113,55 @@ curl -v -x http://127.0.0.1:3128 --proxy-header "X-Ferry-Trace: 2" https://ifcon
 | **远端服务响应耗时** | `http_forward` | **257.55 ms** | **95.54%** | **真正的耗时大头**！结合 `Cf-Cache-Status: DYNAMIC` 可知 Cloudflare 边缘未命中缓存，跨洋回 `ifconfig.io` 源站耗时 ~250ms |
 | **网关端到端总计** | `total` | **269.56 ms** | 100% | 账目闭合，直接定责远端动态回源延迟，非代理与本地网络问题 |
 
+### 3.2 HTTPS `CONNECT` 隧道三级渐进实测对照（以 `https://aid.run/json` 为例）
+
+对 HTTPS 代理请求使用 `--proxy-header "X-Ferry-Trace: 1|2|3"`，可以逐级展开 `CONNECT 200 OK` 建隧阶段的完整内部信息：
+
+#### Level 1：纯耗时拆账（`--proxy-header "X-Ferry-Trace: 1"`）
+```http
+< Server-Timing: ferry-docker-edge.parse_target;dur=2.89,
+                 ferry-docker-edge.policy_match;dur=0.01,
+                 ferry-docker-edge.plugin_rate_guard;dur=0.12,
+                 ferry-docker-edge.plugin_compliance_audit;dur=0.03,
+                 ferry-docker-edge.dns_resolve;dur=23.26,
+                 ferry-docker-edge.anti_ssrf;dur=0.00,
+                 ferry-docker-edge.escaper_dial;dur=49.37,
+                 ferry-docker-edge.total;dur=75.82
+```
+- **怎么读**：`total = 75.82 ms`（建隧完成前，不含后续隧道内端到端 TLS 握手）。Ferry 自身策略 + 插件 + Anti-SSRF 仅 `0.16 ms`，**96% 耗时在外部网络**（`dns_resolve` 23.26 ms + 到目标机房 TCP 握手 RTT `escaper_dial` 49.37 ms）。
+
+#### Level 2：增加阶段 `;desc` 与一行链路摘要 `X-Ferry-Diag`（`--proxy-header "X-Ferry-Trace: 2"`）
+```http
+< Server-Timing: ferry-docker-edge.parse_target;dur=0.03;desc="aid.run:443",
+                 ferry-docker-edge.policy_match;dur=0.01;desc="public_apis -> direct_internet",
+                 ferry-docker-edge.plugin_rate_guard;dur=0.04,
+                 ferry-docker-edge.plugin_compliance_audit;dur=0.01,
+                 ferry-docker-edge.dns_resolve;dur=99.00;desc="ips=[66.241.124.125,2a09:8280:1::42:1d9b]",
+                 ferry-docker-edge.anti_ssrf;dur=0.00;desc="clean_public_ip",
+                 ferry-docker-edge.escaper_dial;dur=47.95;desc="66.241.124.125:443",
+                 ferry-docker-edge.total;dur=147.09
+< X-Ferry-Diag: hop=1 listener=corp_proxy policy=public_apis escaper=direct_internet(direct) dst=aid.run:443 conn=tunnel ssrf=checked
+```
+- **怎么读**：直接看到命中的策略与出口（`public_apis -> direct_internet`）、解析出的双栈 IP（`66.241.124.125` 与 IPv6）以及实际拨号 IP（`66.241.124.125:443`）。此处一眼看出 `dns_resolve = 99.00 ms` 占了总耗时的 67%，通过配置 `[egress.dns.resolver]` 开启内存 TTL 缓存后，命中缓存可将 `dns_resolve` 压至 `< 0.1 ms`。
+
+#### Level 3：增加客户端指纹画像与策略决策轨迹（`--proxy-header "X-Ferry-Trace: 3"`）
+```http
+< Server-Timing: ferry-docker-edge.parse_target;dur=0.04;desc="aid.run:443",
+                 ferry-docker-edge.policy_match;dur=0.01;desc="public_apis -> direct_internet",
+                 ferry-docker-edge.plugin_rate_guard;dur=0.03,
+                 ferry-docker-edge.plugin_compliance_audit;dur=0.00,
+                 ferry-docker-edge.dns_resolve;dur=24.11;desc="ips=[66.241.124.125,2a09:8280:1::42:1d9b]",
+                 ferry-docker-edge.anti_ssrf;dur=0.00;desc="clean_public_ip",
+                 ferry-docker-edge.escaper_dial;dur=40.58;desc="66.241.124.125:443",
+                 ferry-docker-edge.total;dur=64.82
+< X-Ferry-Diag: hop=1 listener=corp_proxy policy=public_apis escaper=direct_internet(direct) dst=aid.run:443 conn=tunnel ssrf=checked
+< X-Ferry-Diag-Client: ip=192.168.172.1(direct) geo=-/- user=- fp=curl(cli) ja4=- ja4h=co11nn030000_50df6b4fff1c_000000000000 anom=-
+< X-Ferry-Diag-Match: public_apis:matched | dns=[66.241.124.125,2a09:8280:1::42:1d9b]
+```
+- **怎么读**：
+  - `X-Ferry-Diag-Client`：给出客户端真实源 IP（`192.168.172.1(direct)`）、Geo、认证用户、客户端家族（`fp=curl(cli)`）、`CONNECT` 明文 HTTP 请求的 **JA4H 指纹**（`co`=CONNECT、`11`=HTTP/1.1、`nn`=无 Cookie/Referer、`03`=3 个头）及指纹异常标记（`anom=-`）；因 `CONNECT` 阶段尚未进入 TLS 握手，此时 `ja4=-`（隧道建立后的被动 TLS 嗅探指纹异步写入黑匣子）。
+  - `X-Ferry-Diag-Match`：给出完整的策略匹配轨迹（`public_apis:matched`）与 DNS 解析 IP 列表。
+
 ---
 
 ## 4. “看哪个数字飙升就查哪里”——全阶段定责速查表

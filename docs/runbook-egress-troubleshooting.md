@@ -31,6 +31,27 @@ curl -v -g -x http://127.0.0.1:3128 'http://[2606:4700:4700::1111]/'
 > [!TIP]
 > 也可以直接打开内嵌 Dashboard **`http://<node>:9090/egress`**，使用右侧 **Egress Policy & Anti-SSRF Simulator** 一键测试任意域名、IPv4、IPv6 或 `169.254.169.254` 云元数据 SSRF。
 
+### 1.1 快速区分两种出站代理模式：HTTP Forward vs TCP `CONNECT` 隧道
+
+同一条 `:3128` Egress 监听端口同时承载两种截然不同的转发模式，排障和加染色头前先确认走的是哪一种：
+
+| 对比维度 | **HTTP Forward（明文 HTTP 正向转发）** | **TCP `CONNECT` 隧道（HTTPS / 任意 TCP 透传）** |
+| :--- | :--- | :--- |
+| **触发场景** | 访问明文 `http://...` 目标 | 访问 `https://...` 或任意非明文 TCP 协议（未触发 MITM 时为纯四层密文直通） |
+| **`curl -v` 首行请求（`>`）** | `GET http://aid.run/json HTTP/1.1`（业务方法 + 完整 Absolute-URI） | `CONNECT aid.run:443 HTTP/1.1`（固定 `CONNECT` + `host:port`） |
+| **X-Ray 染色头传法** | 直接传 `-H "X-Ferry-Trace: 2"` | 必须传 **`--proxy-header "X-Ferry-Trace: 2"`**（`-H` 会进 TLS 密文发给源站，代理看不到） |
+| **`X-Ferry-Diag` 的 `conn=`** | `conn=new` / `conn=reused`（支持上游 Keep-Alive 连接池复用；DNS 阶段失败为 `conn=none`） | **`conn=tunnel`**（逐连接建立端到端四层隧道） |
+| **`Server-Timing` 末尾阶段** | 包含 **`http_forward`**（含上游 HTTP 响应耗时） | 到 **`escaper_dial`** 即结束（不含隧道内端到端 TLS 握手与业务数据耗时） |
+| **代理能否看到 L7 内容** | 能（可直接执行明文 L7 插件、DLP 与请求头审计） | 默认不能（仅见 SNI/IP/端口与字节数；仅当显式命中 `[egress.mitm]` `mitm_domains` 时才解密） |
+
+```bash
+# 验证 HTTP Forward（观察 > GET http://...、conn=new|reused 与 http_forward 阶段）
+curl -x http://127.0.0.1:3128 -H "X-Ferry-Trace: 2" http://aid.run/json -v
+
+# 验证 TCP CONNECT 隧道（观察 > CONNECT aid.run:443、conn=tunnel 与 escaper_dial 阶段）
+curl -x http://127.0.0.1:3128 --proxy-header "X-Ferry-Trace: 2" https://aid.run/json -v
+```
+
 ---
 
 ## 2. 按响应码 / 现象速查排障矩阵
