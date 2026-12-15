@@ -138,20 +138,44 @@ curl -v -g -x http://127.0.0.1:3128 'http://[2606:4700:4700::1111]/'
 
 ---
 
-## 3. 多层 Egress（`ProxyChain` 多跳）级联排障
+## 3. 多层 Egress（`ProxyChain` 多跳）级联排障与 `Proxy-Status` 解读
 
-典型拓扑：`容器 → E1 内网出口 (corp-bj) --[ProxyChain]--> E2 出海/DMZ 出口 (dmz-hk) → 目标站点`
+典型拓扑：`客户端 → proxy-1 (corp-bj) --[ProxyChain]--> proxy-2 (dmz-hk) --[ProxyChain]--> proxy-3 (exit-sg) → xxx.aid.run:443`
 
-1. **`CONNECT` 握手阶段（100% 明文可追踪）**：
-   - `curl -v` 直接观察返回头中的 **`Proxy-Status`** 列表，快速分辨死在 E1 还是 E2：
-     ```http
-     Proxy-Status: ferry-dmz-hk; error=destination_ip_prohibited; details="EGR_SSRF_PRIVATE_IP",
-                   ferry-corp-bj; received-status=403
+1. **HTTPS 代理 X-Ray 染色必须用 `--proxy-header`（切勿误用 `-H`）**：
+   - 经代理访问 HTTPS 时，`-H "X-Ferry-Trace: 1"` 会被 `curl` 放进 TLS 密文隧道发给源站，Ferry 在 `CONNECT` 阶段看不到；必须改用 `--proxy-header`：
+     ```bash
+     curl -x http://127.0.0.1:3128 --proxy-header "X-Ferry-Trace: 1" https://aid.run/json -v
      ```
-   - 遇到 `508 Loop Detected`（`EGR_PROXY_LOOP`）：检查 `X-Ferry-Via` 是否出现 `E1 → E2 → E1` 环路配置。
-2. **`CONNECT 200` 之后的端到端 TLS 隧道**：
-   - 隧道内为端到端密文，中间层不解密；排障依赖握手阶段共享的 **`trace_id` / `X-Request-Id`** 关联 E1 与 E2 的隧道生命周期统计（`tunnel_duration_ms`、`bytes_in/out`、`close_reason`）。
-3. **跨节点一键拼装多跳瀑布树**（完整多级 `Proxy-Status` 三种形态解读与跨跳专线 RTT 减法拆账详见 [runbook-trace-and-timing-analysis.md 第 5 节](runbook-trace-and-timing-analysis.md)）：
+   - `curl -v` 输出的 `* CONNECT: no ALPN negotiated` **完全正常**：明文 HTTP 代理（`http://`）在客户端到代理之间无 TLS 握手，不协商 ALPN，隧道内到目标站的 TLS 1.3 / HTTP/2 ALPN 仍会正常协商（`* ALPN: server accepted h2`）。
+
+2. **多跳 `Proxy-Status`（RFC 9209）定责顺序与长度保护**：
+   - **Verbose（X-Ray 染色）模式**：按 RFC 9209 从左到右逗号串联——**最左边是离故障源最近的节点，最右边是离客户端最近的节点**。例如第 3 跳 `proxy-3` 发生 DNS 失败时：
+     ```http
+     Proxy-Status: proxy-3; error=dns_error; next-hop="xxx.aid.run:443"; details="EGR_DNS_FAILED: dns=127.0.0.11; Name does not resolve", proxy-2; next-hop="proxy-3:3128"; received-status=502, proxy-1; next-hop="proxy-2:3128"; received-status=502
+     ```
+     - 最左 `proxy-3` 带 `error=dns_error` 与紧凑 `details`（直接标明实际 DNS 服务器 `dns=...` 与精简原因）→ **根因在第 3 跳**；
+     - `proxy-2`、`proxy-1` 仅追加 `received-status=502`，不重复冗余 `details`。
+   - **头长度硬上限保护（`1024 Bytes`）**：单条 `details` 上限 160 字符并自动剥离与 `next-hop` 重复的前缀；若多跳总长度超过 **1024 字节**，自动折叠为 **`<最左故障源头跳>, ..., <最右当前跳>`**，既不丢根因也不撑爆代理/LB 响应头限制。
+   - **Safe（默认不带 `X-Ferry-Trace`）模式**：最外层节点自动折叠整条多跳链，仅返回脱敏摘要 `ferry; error=http_response_error; details="EGR_CHAIN_PARENT_REJECT (<request_id>)"`，防止向公网泄露内部节点名与 DNS 地址。
+   - 遇到 `508 Loop Detected`（`EGR_PROXY_LOOP`）：检查 `X-Ferry-Via` 是否出现环路配置。
+
+3. **自定义出口 DNS（`[egress.dns.resolver]`）与网卡绑定（`[egress.escapers.interface]`）**：
+   - 当容器默认 `/etc/resolv.conf`（如 Docker `127.0.0.11`）异常或不同出口需要独立 DNS 时，可按以下方式显式分离配置（Ingress 侧同样支持对称的 `[ingress.dns.resolver]`）：
+     ```toml
+     [egress.dns.resolver]
+     servers = ["1.1.1.1:53", "8.8.8.8"]
+     timeout_ms = 1500
+     cache_ttl_secs = 60
+
+     [egress.escapers.interface]
+     name = "eth0"           # Linux 下通过 SO_BINDTODEVICE 绑定网卡，可选配 bind_ip
+     resolver = "resolver"   # 省略时若定义了 [egress.dns.resolver] 也会自动生效
+     ```
+
+4. **`CONNECT 200` 之后的端到端 TLS 隧道**：
+   - 隧道内为端到端密文，中间层不解密；排障依赖握手阶段共享的 **`trace_id` / `X-Request-Id`** 关联各跳的隧道生命周期统计（`tunnel_duration_ms`、`bytes_in/out`、`close_reason`）。
+5. **跨节点一键拼装多跳瀑布树**（完整多级 `Proxy-Status` 三种形态解读与跨跳专线 RTT 减法拆账详见 [runbook-trace-and-timing-analysis.md 第 5 节](runbook-trace-and-timing-analysis.md)）：
    ```bash
    ferry-ctl trace <trace_id_or_request_id> \
      --admins http://corp-bj:9090,http://dmz-hk:9090
