@@ -68,7 +68,7 @@ Ferry 在同一二进制内包含两个职责完全独立的业务域，你可�
 
 ---
 
-### 4. 架构设计演进档案（RFC 01–22）
+### 4. 架构设计演进档案（RFC 01–23）
 
 | 编号 | 所属域 | 文档 | 核心内容 |
 | :--- | :--- | :--- | :--- |
@@ -94,6 +94,7 @@ Ferry 在同一二进制内包含两个职责完全独立的业务域，你可�
 | 20 | 公共底座 | [扩展性架构取舍与演进规范：三层扩展梯队、`ForwardAuth` 与受控轻量 Wasm 沙箱](docs/20-extensibility-forward-auth-and-wasm-design.md) | 为何不照搬 Cloudflare Workers、重型 Wasm 四大生产陷阱、`ForwardAuth` 高性价比外接鉴权与 `--features wasm` 零 JIT 受控沙箱红线 |
 | 21 | 公共安全 / **Egress** | [独立伪证书签发服务（`ferry-fcgen`）与 CA 私钥隔离架构设计](docs/21-fake-cert-generator-and-ca-isolation-design.md) | 对标 `g3fcgen` 的 `CertIssuer` 单机/集群双模态抽象、UDS/mTLS 安全传输、异步前置拉证、`Singleflight` 防击穿、`fake-cert-gen.rs` 与 `bin/ferry-fcgen` 分阶段落地 |
 | 22 | 公共安全 / **Ingress** | [Ingress 远端私钥签名卸载（`ferry-keyless` / Keyless SSL）架构设计](docs/22-keyless-ssl-and-ingress-key-isolation-design.md) | 边缘 POP 零私钥落地、与 `ferry-fcgen` 双域对称边界、`rustls` 同步 `Signer` 阻塞隔离池 + 集群共享 Session Ticket 破局、防签名预言机护栏与 HSM/KMS 扩展 |
+| 23 | 总体与双域 | [部署拓扑、Ingress 多维来源准入与 Egress 四类出口 IP 调度设计](docs/23-deployment-topology-and-traffic-scheduling-design.md) | 边缘/核心/出口池网络分区拓扑、Ingress 来源 IP/域名/网段/ASN/国家三级分层准入、Egress 固定 IP/固定网段/动态 IP/匿名 IP 及 ASN 属性池化调度 |
 
 ---
 

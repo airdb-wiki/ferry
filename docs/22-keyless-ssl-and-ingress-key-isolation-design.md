@@ -177,31 +177,43 @@ max_signs_per_sec = 2000
 
 ---
 
-## 7. 可观测性、原因码与排障对照
+## 7. 部署边界与 Pre-Keyless 来源准入联动
 
-### 7.1 核心 Prometheus 指标
+在 Ingress 边缘卸载与 `ferry-keyless` 联合部署时，必须严格遵守 **「先来源准入，后 Keyless 签名」** 原则，防止未授权来源触发远端签名打爆核心区签名池与 HSM（Keyless 放大攻击）：
+
+1. **Pre-TLS / Pre-Keyless 前置拦截**：在发起远端 Keyless 签名之前，先在 L4 与 `ClientHello` 嗅探阶段完成**来源地址（IP）、来源网段（CIDR/ASN）、来源国家（GeoIP）与合法 SNI 域名**拦截，未通过直接拒绝握手（0 次 Keyless 调用）。
+2. **合规域就近签名与管理面隔离**：边缘 POP 就近连接同合规域的 `ferry-keyless` 集群，`ferry-keyless` 仅监听内网/专线管理网段，不暴露公网。
+
+> 完整的 Ingress 五维来源限制（来源地址 / 来源域名 / 来源网段 / 来源 ASN / 来源国家）分层拦截架构、配置示例与全局部署分区拓扑，详见独立设计文档 **[RFC 23：部署拓扑、Ingress 多维来源准入与 Egress 四类出口 IP 调度设计](23-deployment-topology-and-traffic-scheduling-design.md)**。
+
+---
+
+## 8. 可观测性、原因码与排障对照
+
+### 8.1 核心 Prometheus 指标
 
 - **边缘侧（`ferry`）**：
   - `ferry_ingress_keyless_sign_total{key_id,result="ok|timeout|denied|overloaded|error"}`
   - `ferry_ingress_keyless_sign_duration_seconds{key_id}`（监控跨机房签名 RTT）
   - `ferry_ingress_keyless_inflight_handshakes`（当前占用阻塞握手池的并发数）
   - `ferry_ingress_tls_resumption_total{resumed="true|false"}`（核验 Session Ticket 复用率是否达标）
+  - `ferry_ingress_pre_tls_blocked_total{reason="ip|cidr|country|unknown_sni"}`（验证 Pre-Keyless 来源拦截是否有效挡住无效握手）
 - **签名侧（`ferry-keyless`）**：
   - `ferry_keyless_sign_requests_total{client_cn,key_id,scheme,result}`
   - `ferry_keyless_backend_duration_seconds{backend}`（区分网络延迟与 HSM/KMS 硬件签名耗时）
 
-### 7.2 故障排查矩阵
+### 8.2 故障排查矩阵
 
 | 异常标识 / `reason_code` | 典型表现 | 常见根因与处置 |
 | :--- | :--- | :--- |
 | `ING_TLS_KEYLESS_UNREACHABLE` | 客户端 TLS 握手直接重置/断开 | 边缘到核心区专线中断、mTLS 客户端证书过期或 `ferry-keyless` 不可达；检查双活端点健康状态 |
 | `ING_TLS_KEYLESS_TIMEOUT` | 完整握手耗时飙升至 `timeout_ms` 后失败 | 跨机房 RTT 抖动或后端 HSM/KMS 签名排队；对比 `ferry_ingress_keyless_sign_duration_seconds` 与 `ferry_keyless_backend_duration_seconds` 定责 |
 | `ING_TLS_KEYLESS_DENIED` | 边缘节点签名被核心区拒绝 | `client_cn` 不在 `allowed_clients` 白名单、或客户端协商了被禁用的弱算法 |
-| `ING_TLS_KEYLESS_OVERLOADED` | 高并发新连接握手被边缘快速拒绝 | 突发握手洪峰打满 `max_concurrent_handshakes`，或 Session Ticket 复用率骤降（检查集群 STEK 是否同步） |
+| `ING_TLS_KEYLESS_OVERLOADED` | 高并发新连接握手被边缘快速拒绝 | 突发握手洪峰打满 `max_concurrent_handshakes`、Session Ticket 复用率骤降（检查集群 STEK 同步），或 Pre-TLS 来源拦截未生效导致扫描流量击穿到 Keyless 层 |
 
 ---
 
-## 8. 分阶段实施路线图
+## 9. 分阶段实施路线图
 
 1. **Phase 1 — `crates/ferry-tls` 签名抽象与 Session Ticket 增强**
    - 在 `crates/ferry-tls` 中实现 `KeylessSigningKey`（适配 `rustls::sign::SigningKey`）、有界阻塞握手隔离池与集群共享 STEK 轮换机制；

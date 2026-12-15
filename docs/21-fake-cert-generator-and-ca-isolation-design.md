@@ -194,11 +194,22 @@ max_queue_depth = 1024                  # 队列满时快速拒绝（Backpressur
 
 ---
 
-## 6. 可观测性、状态码与排障对照
+## 6. 部署边界与 Egress 出口 IP 调度联动
+
+在生产集群中，Egress 侧通常按业务形态划分为 **固定出口 IP、固定出口网段、动态出口 IP、匿名出口 IP** 四类出口池。`ferry-fcgen` 的部署必须与出口调度严格解耦，守住两条核心红线：
+
+1. **CA 私钥严禁随动态/匿名出口外漂**：`ferry-fcgen` 必须常驻**受控企业内网 / 核心安全域**（同机 UDS 或内网 mTLS）。当流量需走动态出口 IP 或匿名出口 IP（多跳 `ProxyChain`）时，Selective MITM 解密与 `ferry-fcgen` 签发必须在**可信内网第一跳 `ferry` 代理**完成，再由 `ferry-escaper` 调度至外部出口池。
+2. **动态/匿名出口的 MTU 与证书校验**：动态/匿名出口更容易遇到 CDN GSLB 漂移与隧道低 MTU 导致的 PMTU 黑洞（详见 [TLS 大体积证书排查](runbook-tls-large-certificate.md)），且上游必须强制严格验签以防匿名中继劫持。
+
+> 四类出口 IP 的完整选路算法、信誉隔离、脏 IP 自动摘除与禁止跨级 Fallback 规范，详见独立设计文档 **[RFC 23：部署拓扑、Ingress 多维来源准入与 Egress 四类出口 IP 调度设计](23-deployment-topology-and-traffic-scheduling-design.md)**。
+
+---
+
+## 7. 可观测性、状态码与排障对照
 
 为对齐 Ferry 现有的 `EGR_*` 状态码、`Proxy-Status` 与黑匣子体系，新增以下可观测维度：
 
-### 6.1 核心 Prometheus 指标
+### 7.1 核心 Prometheus 指标
 
 - **代理侧（`ferry`）**：
   - `ferry_mitm_cert_cache_hits_total` / `ferry_mitm_cert_cache_misses_total`
@@ -209,7 +220,7 @@ max_queue_depth = 1024                  # 队列满时快速拒绝（Backpressur
   - `ferry_fcgen_sign_duration_seconds`
   - `ferry_fcgen_worker_queue_depth`
 
-### 6.2 常见异常与故障排查矩阵
+### 7.2 常见异常与故障排查矩阵
 
 | 观察位置 | 异常标识 / `reason_code` | 常见触发原因 | 排查与处置建议 |
 | :--- | :--- | :--- | :--- |
@@ -223,7 +234,7 @@ max_queue_depth = 1024                  # 队列满时快速拒绝（Backpressur
 
 ---
 
-## 7. 分阶段实施路线图
+## 8. 分阶段实施路线图
 
 1. **Phase 1 — 内核抽离与异步无阻塞重构（低风险、不破坏现有行为）**
    - 将叶证书动态签发逻辑规范化抽离至 `crates/ferry-tls/src/fake-cert-gen.rs`；

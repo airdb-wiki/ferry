@@ -46,6 +46,10 @@
         {
           "label": "入站、出站与策略引擎",
           "slug": "10-ingress-egress-and-policy-architecture"
+        },
+        {
+          "label": "部署拓扑与双域流量调度",
+          "slug": "23-deployment-topology-and-traffic-scheduling-design"
         }
       ]
     },
