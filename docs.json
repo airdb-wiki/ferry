@@ -140,6 +140,10 @@
           "slug": "runbook-trace-and-timing-analysis"
         },
         {
+          "label": "TLS 大体积证书排查",
+          "slug": "runbook-tls-large-certificate"
+        },
+        {
           "label": "可观测性与追踪设计",
           "slug": "13-observability-and-tracing-design"
         }

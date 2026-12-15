@@ -64,6 +64,7 @@ Ferry 在同一二进制内包含两个职责完全独立的业务域，你可�
 | 参考手册 | [公共底座配置、Condition DSL 与控制面接口参考](docs/reference/config-and-dsl.md) | 全局底座块（`[admin]`/`[tls]`/`[connections]`/`[fingerprint]`/`[trace]`/`[audit]`/`[streams.*]`）、插件列表、标注适用域的 Condition DSL 字典、`X-Ferry-Trace` `0..3` 与 `:9090` RBAC 权限表 |
 | 参考手册 | [任务生命周期阶段与状态码总导航](docs/reference/task-stages-and-reason-codes.md) | `ING_*` 与 `EGR_*` 双专册分流入口、RFC 9209 `Safe`/`Verbose` 公共脱敏规则与跨两域 `trace_id` 关联机制 |
 | 排障手册 | [`Server-Timing` 与黑匣子耗时拆账排障指南](docs/runbook-trace-and-timing-analysis.md) | 五段式耗时拆账法、HTTP/HTTPS `CONNECT` X 光染色实操、各阶段飙升根因速查表与跨跳专线 RTT 计算 |
+| 排障手册 | [TLS 大体积证书排查与架构影响分析](docs/runbook-tls-large-certificate.md) | 共享多域名（SAN）大体积证书成因、Go/`rustls`/OpenSSL 握手上限核验、PMTU 黑洞与 MITM 代理架构影响及四步排查法 |
 
 ---
 
