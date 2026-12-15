@@ -86,6 +86,14 @@
           "slug": "18-zero-config-tls-and-local-ca-design"
         },
         {
+          "label": "独立伪证书签发与 CA 隔离",
+          "slug": "21-fake-cert-generator-and-ca-isolation-design"
+        },
+        {
+          "label": "Ingress 远端私钥卸载（Keyless SSL）",
+          "slug": "22-keyless-ssl-and-ingress-key-isolation-design"
+        },
+        {
           "label": "流量与设备指纹",
           "slug": "17-traffic-and-device-fingerprinting-design"
         },

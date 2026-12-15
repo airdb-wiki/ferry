@@ -68,7 +68,7 @@ Ferry 在同一二进制内包含两个职责完全独立的业务域，你可�
 
 ---
 
-### 4. 架构设计演进档案（RFC 01–20）
+### 4. 架构设计演进档案（RFC 01–22）
 
 | 编号 | 所属域 | 文档 | 核心内容 |
 | :--- | :--- | :--- | :--- |
@@ -92,6 +92,8 @@ Ferry 在同一二进制内包含两个职责完全独立的业务域，你可�
 | 18 | 公共安全 / **Ingress** | [`crates/ferry-tls` 统一 TLS、本地 PKI、双向 mTLS 与 HTTPS 回源架构设计](docs/18-zero-config-tls-and-local-ca-design.md) | 纯 Rust `ring` ECDSA P-256 本地 Root CA 与动态 SNI、X.509 到期盘点、入站/出站 mTLS 与 `scheme = "https"` 回源 |
 | 19 | **Egress** | [终端与全栈出站治理架构设计：SOCKS5、本机进程归属与 Selective MITM DLP](docs/19-workstation-egress-socks5-process-and-mitm-dlp.md) | `:1080` SOCKS5 与 `protocol = "auto"` 多协议嗅探、本机进程归属（`Cursor(4182)`）、Apple 硬豁免按域名 Selective MITM 与 Prompt DLP |
 | 20 | 公共底座 | [扩展性架构取舍与演进规范：三层扩展梯队、`ForwardAuth` 与受控轻量 Wasm 沙箱](docs/20-extensibility-forward-auth-and-wasm-design.md) | 为何不照搬 Cloudflare Workers、重型 Wasm 四大生产陷阱、`ForwardAuth` 高性价比外接鉴权与 `--features wasm` 零 JIT 受控沙箱红线 |
+| 21 | 公共安全 / **Egress** | [独立伪证书签发服务（`ferry-fcgen`）与 CA 私钥隔离架构设计](docs/21-fake-cert-generator-and-ca-isolation-design.md) | 对标 `g3fcgen` 的 `CertIssuer` 单机/集群双模态抽象、UDS/mTLS 安全传输、异步前置拉证、`Singleflight` 防击穿、`fake-cert-gen.rs` 与 `bin/ferry-fcgen` 分阶段落地 |
+| 22 | 公共安全 / **Ingress** | [Ingress 远端私钥签名卸载（`ferry-keyless` / Keyless SSL）架构设计](docs/22-keyless-ssl-and-ingress-key-isolation-design.md) | 边缘 POP 零私钥落地、与 `ferry-fcgen` 双域对称边界、`rustls` 同步 `Signer` 阻塞隔离池 + 集群共享 Session Ticket 破局、防签名预言机护栏与 HSM/KMS 扩展 |
 
 ---
 
