@@ -66,6 +66,7 @@ Ferry 在同一二进制内包含两个职责完全独立的业务域，你可�
 | 排障手册 | [`Server-Timing` 与黑匣子耗时拆账排障指南](docs/runbook-trace-and-timing-analysis.md) | 五段式耗时拆账法、HTTP/HTTPS `CONNECT` X 光染色实操、各阶段飙升根因速查表与跨跳专线 RTT 计算 |
 | 排障手册 | [网络延迟与路由路径排查手册](docs/runbook-network-latency-troubleshooting.md) | 物理 RTT/抖动/丢包判定基线、`mtr`/ASN/非对称路由与 `ss -ti` 实操，以及 Ingress（Client IP ↔ 服务器）与 Egress（代理宿主机 ↔ 目的 IP）分段排查法 |
 | 参考手册 | [全球主流国家与大洲网络延迟参考矩阵](docs/reference/global-network-latency-matrix.md) | 全球 16 大核心枢纽 16×16 双向 RTT 矩阵、8×8 大洲宏观矩阵、跨洋海缆拓扑、跨境专线/公网/绕路警戒线与云厂商 Region 映射 |
+| 参考手册 | [`1.1.1.1` vs `8.8.8.8` 深度对比与 EDNS / ECS 原理解析](docs/reference/dns-1111-vs-8888-and-edns.md) | 厘清 EDNS0 与 ECS（RFC 7871）差异、Cloudflare 与 Google Public DNS 全维度对比、`dig +subnet` 实操验证与 Ferry Egress DNS 选型 |
 | 排障手册 | [TLS 大体积证书排查与架构影响分析](docs/runbook-tls-large-certificate.md) | 共享多域名（SAN）大体积证书成因、Go/`rustls`/OpenSSL 握手上限核验、PMTU 黑洞与 MITM 代理架构影响及四步排查法 |
 
 ---

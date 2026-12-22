@@ -160,6 +160,10 @@
           "slug": "reference/global-network-latency-matrix"
         },
         {
+          "label": "1.1.1.1 vs 8.8.8.8 与 EDNS",
+          "slug": "reference/dns-1111-vs-8888-and-edns"
+        },
+        {
           "label": "TLS 大体积证书排查",
           "slug": "runbook-tls-large-certificate"
         },

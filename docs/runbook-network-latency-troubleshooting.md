@@ -1,7 +1,7 @@
 # 网络延迟与路由路径排查手册（Ingress & Egress Latency Runbook）
 
 > **核心目标**：当业务反馈“访问卡顿、首包慢、偶发超时”，且通过 `Server-Timing` 初步排除网关自身 CPU 开销后，如何系统化地评估**源地址到目的地址之间**的网络质量（RTT、抖动、丢包、ASN 路由与往返路径），判断延迟“好不好”、定位慢在哪一段，并分别针对 **Ingress（Client IP ↔ Ferry 入口）** 与 **Egress（Ferry 宿主机 ↔ 目的 IP）** 给出可落地的排查命令与优化动作。
-> **关联文档**：[`Server-Timing` 耗时拆账指南](runbook-trace-and-timing-analysis.md) · [全球网络延迟参考矩阵](reference/global-network-latency-matrix.md) · [Ingress 排障手册](runbook-ingress-troubleshooting.md) · [Egress 排障手册](runbook-egress-troubleshooting.md) · [部署拓扑与双域流量调度](23-deployment-topology-and-traffic-scheduling-design.md) · [TLS 大体积证书与 PMTU 排查](runbook-tls-large-certificate.md)
+> **关联文档**：[`Server-Timing` 耗时拆账指南](runbook-trace-and-timing-analysis.md) · [全球网络延迟参考矩阵](reference/global-network-latency-matrix.md) · [`1.1.1.1` vs `8.8.8.8` 与 EDNS/ECS](reference/dns-1111-vs-8888-and-edns.md) · [Ingress 排障手册](runbook-ingress-troubleshooting.md) · [Egress 排障手册](runbook-egress-troubleshooting.md) · [部署拓扑与双域流量调度](23-deployment-topology-and-traffic-scheduling-design.md) · [TLS 大体积证书与 PMTU 排查](runbook-tls-large-certificate.md)
 
 ---
 
@@ -209,7 +209,7 @@ dig @<client_local_dns> <your_domain>
 # 对比客户端本地 DNS 与权威/公共 DNS 的解析结果差异
 ```
 
-- **常见坑**：用户终端手工配了海外公共 DNS（如 `8.8.8.8`），或者企业内网递归 DNS 未透传 **EDNS Client Subnet（ECS）**，导致 GSLB 误判用户位置，把华东用户调度到了海外或异地 Ferry 节点。
+- **常见坑**：用户终端手工配了海外公共 DNS（如不支持 ECS 的 `1.1.1.1`），或者企业内网递归 DNS 未透传 **EDNS Client Subnet（ECS）**，导致 GSLB 误判用户位置，把华东用户调度到了海外或异地 Ferry 节点（详见 [`1.1.1.1` vs `8.8.8.8` 与 EDNS/ECS 原理解析](reference/dns-1111-vs-8888-and-edns.md)）。
 
 ### 第四步：排查入口 TLS 握手、PMTU 与内核参数
 
