@@ -20,7 +20,7 @@ Ferry 在同一二进制内包含两个职责完全独立的业务域，你可�
 
 ### 公共运维、发布与跨域分诊（双域共用底座）
 - **变更与上线**：[预检、热重载与回滚](docs/guides/reload.md) → [生产灰度、观测与回退](docs/guides/rollout.md)
-- **分诊与参考**：[按症状故障分诊](docs/guides/triage.md) · [`Server-Timing` 耗时拆账指南](docs/runbook-trace-and-timing-analysis.md) · [公共配置、Condition DSL 与 `:9090` API 参考](docs/reference/config-and-dsl.md)
+- **分诊与参考**：[按症状故障分诊](docs/guides/triage.md) · [`Server-Timing` 耗时拆账指南](docs/runbook-trace-and-timing-analysis.md) · [网络延迟与路由排查手册](docs/runbook-network-latency-troubleshooting.md) · [公共配置、Condition DSL 与 `:9090` API 参考](docs/reference/config-and-dsl.md)
 
 > **阅读约定**：操作指南单独列出实验前提、预期结果和退出步骤；参考手册按 Ingress、Egress 与公共底座分册编写；编号 01–20 的设计档案保留原有编号以便查阅架构演进历史，其中的设计目标、容量基线和路线图需结合实际版本与部署环境验证。
 
@@ -64,6 +64,8 @@ Ferry 在同一二进制内包含两个职责完全独立的业务域，你可�
 | 参考手册 | [公共底座配置、Condition DSL 与控制面接口参考](docs/reference/config-and-dsl.md) | 全局底座块（`[admin]`/`[tls]`/`[connections]`/`[fingerprint]`/`[trace]`/`[audit]`/`[streams.*]`）、插件列表、标注适用域的 Condition DSL 字典、`X-Ferry-Trace` `0..3` 与 `:9090` RBAC 权限表 |
 | 参考手册 | [任务生命周期阶段与状态码总导航](docs/reference/task-stages-and-reason-codes.md) | `ING_*` 与 `EGR_*` 双专册分流入口、RFC 9209 `Safe`/`Verbose` 公共脱敏规则与跨两域 `trace_id` 关联机制 |
 | 排障手册 | [`Server-Timing` 与黑匣子耗时拆账排障指南](docs/runbook-trace-and-timing-analysis.md) | 五段式耗时拆账法、HTTP/HTTPS `CONNECT` X 光染色实操、各阶段飙升根因速查表与跨跳专线 RTT 计算 |
+| 排障手册 | [网络延迟与路由路径排查手册](docs/runbook-network-latency-troubleshooting.md) | 物理 RTT/抖动/丢包判定基线、`mtr`/ASN/非对称路由与 `ss -ti` 实操，以及 Ingress（Client IP ↔ 服务器）与 Egress（代理宿主机 ↔ 目的 IP）分段排查法 |
+| 参考手册 | [全球主流国家与大洲网络延迟参考矩阵](docs/reference/global-network-latency-matrix.md) | 全球 16 大核心枢纽 16×16 双向 RTT 矩阵、8×8 大洲宏观矩阵、跨洋海缆拓扑、跨境专线/公网/绕路警戒线与云厂商 Region 映射 |
 | 排障手册 | [TLS 大体积证书排查与架构影响分析](docs/runbook-tls-large-certificate.md) | 共享多域名（SAN）大体积证书成因、Go/`rustls`/OpenSSL 握手上限核验、PMTU 黑洞与 MITM 代理架构影响及四步排查法 |
 
 ---

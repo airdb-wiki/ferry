@@ -152,6 +152,14 @@
           "slug": "runbook-trace-and-timing-analysis"
         },
         {
+          "label": "网络延迟与路由排查",
+          "slug": "runbook-network-latency-troubleshooting"
+        },
+        {
+          "label": "全球网络延迟参考矩阵",
+          "slug": "reference/global-network-latency-matrix"
+        },
+        {
           "label": "TLS 大体积证书排查",
           "slug": "runbook-tls-large-certificate"
         },

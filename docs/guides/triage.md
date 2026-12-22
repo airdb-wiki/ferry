@@ -12,6 +12,7 @@
 | 429，切换模型后仍失败 | 双域 AI | 分别检查网关 `llm_quota` 配额和上游供应方配额，确认 `attempts[]` 实际重试次数 | [AI 网关设计](../14-ai-agent-gateway-dlp-and-failover.md) |
 | 502、503 或 504 | 按方向分流 | 先确认是否选中上游/Escaper、是否建立连接、是否收到首字节 | [耗时拆解](../runbook-trace-and-timing-analysis.md) · [`ING_*`](../reference/ingress-stages-and-reason-codes.md) / [`EGR_*`](../reference/egress-stages-and-reason-codes.md) |
 | 流式响应首字很慢或长连接中途断开 | 双域长连接 | 将首字时间（TTFB）与连接总时长分开，核对 `buffering = "streaming"` 与各层 `idle_timeout_secs` | [长连接治理](../16-long-connection-and-ferry-conn-design.md) |
+| 接口访问卡顿、RTT 偏高或跨地域/跨网路由抖动 | 双域网络 | 先用 `X-Ferry-Trace: 4` 切分 Ingress 入口段与 Egress 出站段，再结合双向 `mtr -zn`、ASN 与 `ss -ti` 定位绕路或丢包 | [网络延迟与路由排查](../runbook-network-latency-troubleshooting.md) · [耗时拆解](../runbook-trace-and-timing-analysis.md) |
 
 ## 示例：谁消耗了这 950 毫秒
 
