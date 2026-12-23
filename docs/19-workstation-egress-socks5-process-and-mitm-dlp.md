@@ -6,7 +6,7 @@
 > 3. **按域名可选的 HTTPS 解密与 Prompt DLP（Selective MITM）**：坚持**“默认全网密文直通 + Apple/证书固定服务硬豁免”**的安全基线，仅对显式命中 `mitm_domains`（如 `api.openai.com`、`api.anthropic.com`）的 TLS 隧道，复用 `crates/ferry-tls` 的 `LocalRootCa` 动态按需签发叶证书完成解密，执行 `ferry-audit` Prompt DLP（原位自动脱敏本机私钥 / AWS Key / 敏感代码或直接阻断），再经严格校验真实服务端证书的 `UpstreamTlsConnector` 重新加密发往上游，并保持 AI SSE 流式响应零缓冲透传。
 
 > [!IMPORTANT]
-> **当前落地状态（截至 `v0.2.0-alpha.1`）**：
+> **当前落地状态（截至 `v0.2.0-alpha.2`）**：
 > - **已落地可用**：**子系统三（`[egress.mitm]` 按域名 Selective HTTPS MITM + Apple 三道硬豁免护栏 + AI Prompt DLP 原位脱敏/阻断 + AI SSE 零缓冲透传 + 出站策略 `listener = "*"` 通配）**、全引擎共享 `AutoTlsRuntime`、`GET /api/tls/status` MITM 状态及 `POST /api/egress/simulate` 的 `mitm_action` 预检均已上线并通过端到端测试（实操见 [出站代理入门](guides/egress-proxy.md) 与 [Egress 配置参考](reference/egress-config.md)）。
 > - **`v0.2.0` 下一阶段待实现**：**子系统一（`:1080` `protocol = "socks5"` 与 `"auto"` 单端口多协议嗅探）** 及 **子系统二（`process_attribution` 本机进程归属 `Cursor(4182)`、`proc.*` Condition DSL 与 `--process` CLI 过滤）** 处于架构设计定稿阶段，当前版本 `[egress.listeners.*] protocol` 请使用默认的 `"http_connect"`。
 

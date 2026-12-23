@@ -6,7 +6,7 @@
 > **代码落地对照说明**：本文档为 `crates/ferry-trace` 的架构设计原稿。在 `v0.1.0`+ 实际落地实现中：
 > - 第 8 节草案中的 `[observability.*]` 配置块已精简收敛为顶层 **`[trace]`**（字段：`max_entries`、`slow_threshold_ms`、`max_hops`、`trusted_cidrs`、`hmac_secret`，详见 [公共底座配置参考](reference/config-and-dsl.md)）；
 > - Live Tap 落地为无状态流式接口 **`GET /api/traces/tap`**（NDJSON）与 **`ferry-ctl tap`**（参数 `--status-min`、`--direction`、`--host`、`--reason`、`--ttl-secs`）；
-> - 运维诊断 CLI 落地为 `ferry-ctl trace`、`ferry-ctl trace-token`、`ferry-ctl tap`、`ferry-ctl drill`、`ferry-ctl conn`、`ferry-ctl fp` 与 `ferry-ctl cert`；双域最新全量状态码与阶段表请直接查阅 **[Ingress 状态码手册 (`ING_*`)](reference/ingress-stages-and-reason-codes.md)** 与 **[Egress 状态码手册 (`EGR_*`)](reference/egress-stages-and-reason-codes.md)**。
+> - 运维诊断 CLI 落地为 `ferry-ctl trace`、`ferry-ctl trace-token`、`ferry-ctl tap`、`ferry-ctl drill`、`ferry-ctl conn`、`ferry-ctl fp` 与 `ferry-ctl cert`（第 7 节中的 `ferry-ctl probe` 与 `ferry-ctl doctor` **尚未实现**）；双域最新全量状态码与阶段表请直接查阅 **[Ingress 状态码手册 (`ING_*`)](reference/ingress-stages-and-reason-codes.md)** 与 **[Egress 状态码手册 (`EGR_*`)](reference/egress-stages-and-reason-codes.md)**。
 
 ---
 
@@ -273,18 +273,19 @@ pub enum DomainTraceDetail {
 
 ---
 
-## 5. 单请求“分级 X 光透视模式”（Progressive Tiered `X-Ferry-Trace: 0..3`）
+## 5. 单请求“分级 X 光透视模式”（Progressive Tiered `X-Ferry-Trace: 0..4`）
 
-为彻底杜绝“为了查一个偶发 Bug 而把全节点日志改成 DEBUG”，同时避免“每次加 `X-Ferry-Trace` 都吐出一整屏响应头干扰阅读”，Ferry 采用类似 `ssh -v` / `-vv` / `-vvv` 的 **四级渐进式诊断输出等级（Level `0` → `1` → `2` → `3`）**：**数值越大，透视层级越深**。
+为彻底杜绝“为了查一个偶发 Bug 而把全节点日志改成 DEBUG”，同时避免“每次加 `X-Ferry-Trace` 都吐出一整屏响应头干扰阅读”，Ferry 采用类似 `ssh -v` / `-vv` / `-vvv` 的 **五级渐进式诊断输出等级（Level `0` → `1` → `2` → `3` → `4`）**：**数值越大，透视层级越深**。
 
-### 5.1 四级响应头渐进矩阵（Level `0` ~ `3`）
+### 5.1 五级响应头渐进矩阵（Level `0` ~ `4`）
 
 | 等级 | 触发头（内网信任 CIDR / 公网 HMAC 签名） | 输出的诊断响应头集合 | 核心排障定位目标 |
 | :---: | :--- | :--- | :--- |
 | **`0`**<br/>*(默认公网)* | 未携带、`0`/`false`、或非信任公网 IP 明文头被拒 | • **正常 `2xx`/`3xx`**：仅 `x-request-id`（零拓扑泄露）<br/>• **异常 `>= 400`**：`x-request-id` + 脱敏 `Safe` `proxy-status` | 生产日常公网流量，彻底隐藏内部节点名、子集群与路由结构 |
 | **`1`**<br/>*(耗时与跳点)* | `X-Ferry-Trace: 1`（或 `true`）<br/>签名：`ts=<ts>;sig=<hex>` | 仅 **4 个精简标准头**（+ 录制进 `FlightRecorder`）：<br/>• `x-request-id`<br/>• **`x-trace-id`**（32 位全局关联 Trace ID）<br/>• **`proxy-status`**（`Verbose`，含 `200 OK` 下的 `next-hop="..."`）<br/>• **`server-timing`**（精简 `dur` 耗时，不含 `;desc`） | 日常 90% 耗时拆账、一眼确认多跳级联路径与实际目标 `next-hop` |
 | **`2`**<br/>*(选路与连接池)* | `X-Ferry-Trace: 2`<br/>签名：`lvl=2;ts=<ts>;sig=<hex>` | 包含 **Level `1` 全部**，并新增：<br/>• `server-timing` 各阶段附带 **`;desc="..."` 阶段明细**<br/>• **`x-ferry-diag`** 单行选路/上游/连接池/缓存决策摘要：<br/>  - **Ingress**: `hop=<h> tenant=<t> route=<r> upstream=<u> sub=<s> conn=<reused\|new\|none> tries=<n> cache=<c> mode=<buffered\|streaming> tags=<tags>`<br/>  - **Egress**: `hop=<h> listener=<l> policy=<p> escaper=<e>(<kind>) dst=<host:port> conn=<tunnel\|reused\|new\|none> ssrf=<checked\|bypass>` | 排查命中了哪条路由/策略、哪个 GSLB 子集群、连接池是否复用（`reused` vs `new`）、重试次数与 `buffered`/`streaming` 模式 |
-| **`3`**<br/>*(指纹与规则树)* | `X-Ferry-Trace: 3`（或 `>= 3`）<br/>签名：`lvl=3;ts=<ts>;sig=<hex>` | 包含 **Level `2` 全部**，并新增 2 个深度透视头：<br/>• **`x-ferry-diag-client`**：客户端真实身份与被动指纹摘要 `ip=<real_ip>(<src>) geo=<cc>/<reg> user=<u> fp=<family>(<dev>) ja4=<ja4> ja4h=<ja4h> anom=<anom>`<br/>• **`x-ferry-diag-match`**：逐条路由/策略跳过原因链（如 `canary:skipped(condition_false) -> ping:matched`；Egress 额外附带 `\| dns=[...]` 解析 IP 列表） | 排查真实 IP / XFF 还原错误、Geo 识别偏差、`JA4`/`JA4H` 伪装异常、为什么没命中预期高优路由、DNS 解析结果核对 |
+| **`3`**<br/>*(指纹与规则树)* | `X-Ferry-Trace: 3`<br/>签名：`lvl=3;ts=<ts>;sig=<hex>` | 包含 **Level `2` 全部**，并新增 2 个深度透视头：<br/>• **`x-ferry-diag-client`**：客户端真实身份与被动指纹摘要 `ip=<real_ip>(<src>) geo=<cc>/<reg> user=<u> fp=<family>(<dev>) ja4=<ja4> ja4h=<ja4h> anom=<anom>`<br/>• **`x-ferry-diag-match`**：逐条路由/策略跳过原因链（如 `canary:skipped(condition_false) -> ping:matched`；Egress 额外附带 `\| dns=[...]` 解析 IP 列表） | 排查真实 IP / XFF 还原错误、Geo 识别偏差、`JA4`/`JA4H` 伪装异常、为什么没命中预期高优路由、DNS 解析结果核对 |
+| **`4`**<br/>*(底层网络/DNS/TLS)* | `X-Ferry-Trace: 4`（或 `>= 4`）<br/>签名：`lvl=4;ts=<ts>;sig=<hex>` | 包含 **Level `3` 全部**，并新增 **`x-ferry-diag-net`**：<br/>  - **Egress**: `dns=<resolver>(<strategy>),<HIT\|MISS> egress=<bind> tls=<mode> dialed=<addr>`<br/>  - **Ingress**: `scheme=<s> listener=<l> upstream=<u> sub=<s> dialed=<addr>` | 自定义 DNS 缓存是否命中、出口网卡绑定、MITM 模式与实际拨号地址 |
 
 ### 5.2 安全触发、防篡改等级签名与零信任跨跳传播
 
@@ -292,13 +293,13 @@ pub enum DomainTraceDetail {
 
 1. **HMAC-SHA256 防篡改等级签名令牌（推荐跨公网排障）**：
    - Level `1`（向后兼容）：`X-Ferry-Trace: ts=1765204500;sig=<HMAC(secret, "1765204500")>`
-   - Level `2` / `3`（等级纳入 HMAC 原文，杜绝把 `lvl=1` 篡改为 `lvl=3`）：
+   - Level `2` / `3` / `4`（等级纳入 HMAC 原文，杜绝把 `lvl=1` 篡改为 `lvl=3`）：
      ```http
      X-Ferry-Trace: lvl=2;ts=1765204500;sig=<hex(HMAC-SHA256(trace_secret, "lvl=2;ts=1765204500"))>
      ```
-   - 校验时间戳漂移在 `±300s` 内，防止抓包重放；可通过 `ferry-ctl trace-token --level <1|2|3>` 一键签发。
+   - 校验时间戳漂移在 `±300s` 内，防止抓包重放；可通过 `ferry-ctl trace-token --level <1|2|3|4>` 一键签发。
 2. **受信任内网 CIDR 免签快捷头**：
-   - 当客户端 IP 命中 `trusted_cidrs`（默认环回 + RFC1918/ULA，或 `[observability.trace] trusted_cidrs`）时，直接传 `X-Ferry-Trace: 1`、`2` 或 `3` 即可激活对应等级。
+   - 当客户端 IP 命中 `trusted_cidrs`（落地配置为 `[trace] trusted_cidrs`，默认环回 + RFC 1918 私网，不含 IPv6 ULA）时，直接传 `X-Ferry-Trace: 1` ~ `4` 即可激活对应等级。
 3. **跨跳透传与未授权剥离保护**：
    - **已验证请求（`level >= 1`）**：在多层 Ingress 回源与多级 Egress `ProxyChain` `CONNECT` 握手中自动向下一跳透传相同的 `X-Ferry-Trace` 等级（或原始签名令牌），使整条链路协同返回同等级诊断信息。
    - **未验证请求（`level == 0`）**：边缘首跳在转发前**强制剥离**外部伪造的 `X-Ferry-Trace` 请求头，彻底阻断公网攻击者借内网后跳 `trusted_cidrs` 越权套取拓扑的可能。

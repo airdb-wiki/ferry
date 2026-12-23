@@ -18,7 +18,7 @@
 | `[tls]` | 是（`storage_dir` 不变时） | 双域共享的内置 PKI：`auto_mode = "local_ca" \| "self_signed" \| "off"`、`storage_dir`（持久化 `ferry-local-ca.crt/.key`）、`on_demand_sni`（256 条有界缓存）与 `extra_sans`（同时服务 Ingress `:8443` Auto-TLS 与 Egress Selective MITM） |
 | `[connections]` | 是 | `ferry-conn` 长连接底座：全局/单 IP 并发连接上限、`soft_watermark_ratio`（默认 85% 软水位）、内核 `TCP Keepalive` 参数、`relay_buffer_size_bytes`（默认 4KB）与 `idle_timeout_secs` / `max_lifetime_secs` |
 | `[fingerprint]` | 是 | `ferry-fingerprint` 被动指纹引擎：`enabled`、`egress_connect_sniff`（零解密嗅探 `CONNECT` 首包 `JA4`）、`inject_upstream_headers` 与 `known_ja4` 标签表 |
-| `[trace]` | 是 | `ferry-trace` 观测安全：`FlightRecorder` 容量 `max_entries`（默认 500）、慢请求阈值 `slow_threshold_ms`、`max_hops`、`trusted_cidrs` 与 `hmac_secret` |
+| `[trace]` | 是 | `ferry-trace` 观测安全：`FlightRecorder` 容量 `max_entries`（默认 500）、慢请求阈值 `slow_threshold_ms`、`max_hops`（默认 8）、`trusted_cidrs`（默认环回 + RFC 1918 私网）与 `hmac_secret` |
 | `[geo]` | 是 | 本地 CIDR 到国家码（ISO 3166-1 alpha-2）、宏观大区（`EU`/`APAC`/`NA`）及 `ASN` 的映射表 |
 | `[audit]` / `[audit.dlp]` | 是 | WORM SHA-256 防篡改 JSONL 审计链路径、外部 ICAP `REQMOD` 地址与故障开闭模式，以及全局载荷 DLP 扫描器 |
 | `[streams.<name>]` | 改端口需重启 | L4 四层透明流代理：`protocol = "tcp" \| "udp"`、`listen`、`allow_cidrs` / `deny_cidrs`、出向 `proxy_protocol_v1` 与后端目标列表 |
@@ -86,9 +86,11 @@
 
 ---
 
-## 四、`X-Ferry-Trace` 四级诊断响应头（双域通用）
+## 四、`X-Ferry-Trace` 五级诊断响应头（双域通用）
 
-在 `[trace] trusted_cidrs`（默认含 `127.0.0.1/32`、`::1/128`）内直接传整数等级，跨公网使用 `ferry-ctl trace-token --level <1|2|3>` 签发防篡改令牌：
+在 `[trace] trusted_cidrs` 内直接传整数等级（大于 `4` 按 `4` 处理），跨公网使用 `ferry-ctl trace-token --level <1|2|3|4>` 签发防篡改令牌。
+
+> **`trusted_cidrs` 默认值**：`127.0.0.1/32`、`::1/128`、`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`。即**默认情况下整个 RFC 1918 内网都可免签名获取内部诊断信息**；若内网并非完全可信，或 Ferry 前置的负载均衡以私网 IP 转发公网流量且未还原真实客户端 IP，请显式收窄为 `["127.0.0.1/32", "::1/128"]` 或指定运维网段。
 
 | 等级 | 触发头 | 返回头集合 |
 | --- | --- | --- |
@@ -96,6 +98,7 @@
 | **`1`** | `X-Ferry-Trace: 1` | `x-request-id` + `x-trace-id` + 含节点名与 `next-hop` 的 `Verbose` `proxy-status` + 精简阶段耗时 `server-timing` |
 | **`2`** | `X-Ferry-Trace: 2` | Level 1 + `server-timing` 附带 `;desc="..."` 明细 + `x-ferry-diag`（选路/策略、连接复用状态、缓存/反 SSRF 决策） |
 | **`3`** | `X-Ferry-Trace: 3` | Level 2 + `x-ferry-diag-client`（IP 来源、Geo、`JA4`/`JA4H` 指纹）+ `x-ferry-diag-match`（规则跳过链与 Egress DNS 解析结果） |
+| **`4`** | `X-Ferry-Trace: 4` | Level 3 + `x-ferry-diag-net`（Egress：DNS 解析器/策略/缓存 `HIT\|MISS`、出口网卡与源 IP 绑定、TLS 模式、实际拨号地址；Ingress：`scheme`、监听器、上游、子集群与实际拨号地址） |
 
 ---
 
@@ -121,6 +124,6 @@
 | `/api/audit/stats` · `/api/audit/recent` · `/api/fingerprints/stats` | `GET` | 双域共享 | `auditor` / `ops` / `sec` / `admin` | WORM 审计哈希链、出境字节统计与 `JA4`/`JA4H` 指纹分布 |
 | `/api/security/posture` | `GET` / `POST` | 双域共享 | `GET`: 全角色；`POST`: `sec` / `admin` | 查询或 0ms 原子切换四级战时安全态势（`normal`/`alert`/`wartime`/`lockdown`） |
 
-> **配置热重载机制说明**：出于最小攻击面原则，`:9090` 不暴露远程重载写接口；修改配置文件并执行 `ferry -c <path> --test` 预检通过后，`FileConfigStore` 会在 2 秒内自动监听变更并完成 `ArcSwap` 原子热重载，也可显式向进程发送 `kill -HUP <pid>`（详见[预检、热重载与回滚指南](../guides/reload.md)）。
+> **配置热重载机制说明**：出于最小攻击面原则，`:9090` 不暴露远程重载写接口；修改配置文件并执行 `ferry -c <path> --test` 预检通过后（拼写错误或尚未实现的字段会以 `unknown field` 报错；`v0.2.0-alpha.2` 及更早版本会静默忽略这些字段），`FileConfigStore` 会在 2 秒内自动监听变更并完成 `ArcSwap` 原子热重载，也可显式向进程发送 `kill -HUP <pid>`（详见[预检、热重载与回滚指南](../guides/reload.md)）。
 
 相关文档：[Ingress 配置参考](ingress-config.md) · [Egress 配置参考](egress-config.md) · [状态码与阶段总导航](task-stages-and-reason-codes.md)。

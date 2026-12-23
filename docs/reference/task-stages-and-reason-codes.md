@@ -13,7 +13,7 @@ Ferry 的入站反向代理域（**Ingress**，对标 `g3tiles`）与出站正�
 
 1. **公网防拓扑泄露（`Safe`）与认证透视（`Verbose`）双模 `Proxy-Status`**：
    - 默认无 `X-Ferry-Trace`（Level `0`）时，正常 `2xx`/`3xx` 仅返回 `x-request-id`；发生 `>= 400` 错误时返回隐藏真实节点名与内部级联拓扑的 `Proxy-Status: ferry; error=<rfc9209_token>; details="<REASON_CODE> (<request_id>)"`（源码见 `crates/ferry-trace/src/headers.rs`）。
-   - 来自 `[trace] trusted_cidrs` 或携带 `ferry-ctl trace-token` 签名令牌发送 `X-Ferry-Trace: 1..3` 时，展开真实 `node_id`、`next-hop`、多跳级联链及 W3C `Server-Timing` 阶段耗时（详见 [`Server-Timing` 耗时拆账指南](../runbook-trace-and-timing-analysis.md)）。
+   - 来自 `[trace] trusted_cidrs` 或携带 `ferry-ctl trace-token` 签名令牌发送 `X-Ferry-Trace: 1..4` 时，展开真实 `node_id`、`next-hop`、多跳级联链及 W3C `Server-Timing` 阶段耗时（详见 [`Server-Timing` 耗时拆账指南](../runbook-trace-and-timing-analysis.md)）。
 2. **Prometheus 统一原因码指标**：
    - 双域所有请求的最终 `reason_code` 实时汇总至 `ferry_trace_reason_total{direction="ingress|egress", code="..."}` 及 `GET /api/traces/summary`。
 3. **跨两域的端到端智能体调用关联**：

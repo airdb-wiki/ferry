@@ -54,6 +54,8 @@
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
 | `bind_ip` | `Option<String>` | `None`（内核选路） | 显式绑定出站 Socket 的本地源 IP（适用于多弹性公网 IP 出口服务器；需与目标 IPv4/IPv6 地址族一致） |
+| `interface` | `Option<String>` | `None` | 绑定的网卡名（如 `"eth0"`），平台限制同下方 `type = "interface"` |
+| `resolver` | `Option<String>` | `None` | 引用的 `[egress.dns.<name>]`；省略时若存在 `[egress.dns.resolver]` 则自动使用，否则走系统 DNS |
 | `connect_timeout_secs` | `u64` | `10` | 目标 TCP 建连超时时间（秒） |
 
 ### 2. `type = "proxy_chain"`（多级企业代理级联）
@@ -67,7 +69,18 @@
 | `connect_timeout_secs` | `u64` | `10` | 与父级代理建连及完成 `CONNECT` 协商的总超时秒数 |
 
 ### 3. `type = "deny"`（显式策略拒绝）
-- 字段：`status`（默认 `403`）、`message`（默认 `"Egress destination denied by policy"`），命中返回 `EGR_ESCAPER_DENY`。
+- 字段：`status`（默认 `403`）、`message`（默认 `"Egress target blocked by policy"`），命中返回 `EGR_ESCAPER_DENY`。
+
+### 4. `type = "interface"`（按网卡出网）
+
+| 字段 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `name` | `String` | 必填 | 网卡名（如 `"eth0"`）。只写 `name` 而省略 `type` 时自动识别为本类型 |
+| `bind_ip` | `Option<String>` | `None` | 该网卡上的源 IP |
+| `resolver` | `Option<String>` | `None` | 同 `direct` |
+| `connect_timeout_secs` | `u64` | `10` | 目标 TCP 建连超时时间（秒） |
+
+Linux 通过 `SO_BINDTODEVICE` 绑定网卡；macOS 等其他系统不支持该机制，必须同时配置 `bind_ip`，否则拨号报错。
 
 ---
 
@@ -75,7 +88,7 @@
 
 用于防止本地 AI Agent 或开发人员误将本机私钥、云 AK/SK 或敏感数据通过加密 HTTPS 发往外部大模型 API，同时通过**三道安全护栏**确保 Apple 系统服务与证书固定（Certificate Pinning）客户端 100% 稳定不报错。
 
-> **前置要求**：启用 `enabled = true` 时，全局 `[tls] auto_mode` 必须为 `"local_ca"`（建议同时设置 `[tls] storage_dir` 持久化根证书，通过 `ferry-ctl cert export-ca -o ferry-local-ca.crt` 导出并在客户端信任一次）。
+> **前置要求**：启用 `enabled = true` 且使用默认的进程内签发（`cert_agent.mode = "in_process"`）时，全局 `[tls] auto_mode` 必须为 `"local_ca"`（建议同时设置 `[tls] storage_dir` 持久化根证书，通过 `ferry-ctl cert export-ca -o ferry-local-ca.crt` 导出并在客户端信任一次）。
 
 | 字段 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
@@ -86,5 +99,45 @@
 | `upstream_ca_path` | `Option<String>` | 系统根证书库 | Ferry 向远端真实 HTTPS 源站重加密握手时使用的自定义根证书包（未设时自动加载 `/etc/ssl/cert.pem` 或 `/etc/ssl/certs/ca-certificates.crt` 严格验签） |
 | `upstream_insecure_skip_verify` | `Bool` | `false` | 跳过远端源站证书校验（**仅限离线单元测试或内网自签调试**，公网严禁开启） |
 | `handshake_timeout_secs` | `u64` | `10` | 双端并行 TLS 握手超时秒数（注：**护栏 3** 自动检测隧道首字节，若非 `0x16` TLS 握手记录则立即无损回退 L4 直通） |
+
+### 证书签发代理：`[egress.mitm.cert_agent]`
+
+默认在 `ferry` 进程内签发 MITM 叶证书；需要把 CA 私钥移出数据面进程时，切换为独立的 `ferry-fcgen`（设计见 [RFC 21](../21-fake-cert-generator-and-ca-isolation-design.md)）。
+
+| 字段 | 类型 / 取值 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `mode` | `"in_process" \| "remote"` | `"in_process"` | 进程内签发或委托独立 `ferry-fcgen` |
+| `transport` | `"uds" \| "mtls" \| "tcp"` | `"uds"` | 远端传输方式。响应中含叶证书私钥，`"tcp"` 为**明文**，仅允许回环端点，供本机调试 |
+| `endpoints` | `Vec<String>` | `[]` | `remote` 模式必填，如 `["unix:///run/ferry/fcgen.sock"]` 或 `["10.0.10.21:9443"]`；多个端点轮询并依次故障转移 |
+| `ca_cert_path` / `client_cert_path` / `client_key_path` | `Option<String>` | `None` | `transport = "mtls"` 时三项均必填，缺失会被预检拒绝 |
+| `timeout_ms` | `u64` | `500` | 单端点签发超时（毫秒） |
+| `cache_capacity` | `usize` | `4096` | 叶证书缓存条数上限 |
+| `negative_cache_secs` | `u64` | `10` | 被拒签域名的负缓存秒数 |
+| `on_error` | `"fail_closed" \| "passthrough"` | `"fail_closed"` | 签发失败时中止连接，或退回 L4 密文直通（**直通时不做 DLP 检查**） |
+
+可用 `ferry-ctl cert test-fcgen --endpoint unix:///run/ferry/fcgen.sock` 探活。
+
+---
+
+## 五、自定义出站 DNS：`[egress.dns.<name>]`
+
+为出口指定独立的上游 DNS（UDP 查询，响应截断时自动回退 TCP）。名为 `resolver` 的条目会自动成为未显式指定 `resolver` 的出口的默认解析器；完全不配置时使用系统 DNS。`proxy_chain` 出口的目标域名由父代理解析，不使用此配置。
+
+| 字段 | 类型 / 取值 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `servers` | `Vec<String>` | 必填 | 上游 DNS 列表，格式 `ip` 或 `ip:port`（默认端口 `53`） |
+| `timeout_ms` | `u64` | `2000` | 单次查询超时（毫秒） |
+| `cache_ttl_secs` | `u64` | `60` | 响应未给出 TTL 时使用的缓存秒数 |
+| `strategy` | `String` | `"prefer_ipv4"` | `"prefer_ipv4"`、`"prefer_ipv6"`、`"dualstack"`、`"ipv4_only"`、`"ipv6_only"` |
+
+```toml
+[egress.dns.resolver]
+servers = ["1.1.1.1:53", "8.8.8.8:53"]
+strategy = "prefer_ipv4"
+
+[egress.escapers.direct_internet]
+type = "direct"
+resolver = "resolver"
+```
 
 相关文档：[出站代理入门实操](../guides/egress-proxy.md) · [Agent 出口边界评审](../guides/agent-egress.md) · [Egress 状态码与阶段手册](egress-stages-and-reason-codes.md) · [Egress 排障手册](../runbook-egress-troubleshooting.md)。

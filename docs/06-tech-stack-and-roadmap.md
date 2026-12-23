@@ -101,18 +101,18 @@ ferry/
 - **交付项**：
   - `ferry-control`：基于 Protobuf/gRPC 双向流的增量配置下发（租户/路由/GSLB 权重/Ticket Key）、控制面三权分立（RBAC）与操作防篡改审计、节点心跳监控、全网缓存一键刷新/预热、全网恶意 IP 联动封禁。
   - 多云智能 DNS 调度（健康检查自动切换）与集中式 ACME 证书分发。
-  - `ferry-keyless`：无私钥边缘 TLS 握手卸载服务。
+  - `ferry-keyless`：无私钥边缘 TLS 握手卸载服务（核心链路已在 `v0.2.0-alpha.2` 提前落地，HSM/KMS 后端待实现）。
   - 配置存储支持 etcd 与关系型数据库（PostgreSQL / MySQL），以及 Nginx / BFE / Caddy / GoEdge 配置迁移工具。
 
 ---
 
 ## 4. 架构决策归档与当前 Workspace 落地状态
 
-上述初始化前的四项选型已在 `airdb/ferry`（`v0.1.0` / `v0.2.0-alpha.1`）中全部拍板落地：
+上述初始化前的四项选型已在 `airdb/ferry`（`v0.1.0` / `v0.2.0-alpha.2`）中全部拍板落地：
 
 1. **开发语言与运行时**：采用 **100% 纯安全 Rust**（基于 `Tokio` + `Hyper 1.x` + `Rustls` 构建单二进制无 GC 数据面与内嵌 `:9090` 管理台，静态编译适配 `airdb/rustbox` 极简容器）。
-2. **双域与 Workspace 实际 Crate 演进（共 20 Crates + 3 Binaries）**：
+2. **双域与 Workspace 实际 Crate 演进（共 20 Crates + 5 Binaries）**：
    - 草案中的 `ferry-policy` 已定名为 **`crates/ferry-router`**；
    - 在初版规划之上新增了 **`crates/ferry-audit`**（WORM 哈希链、ICAP 与 Prompt DLP）、**`crates/ferry-trace`**（`FlightRecorder`、RFC 9209 `Proxy-Status`、W3C `Server-Timing` 与 Live Tap）、**`crates/ferry-mirror`**（异步流量镜像与 Shadow Diff）、**`crates/ferry-conn`**（单机 50K 长连接治理）、**`crates/ferry-fingerprint`**（零解密 `JA3`/`JA4`/`JA4H` 与反伪装）以及 **`crates/ferry-tls`**（纯 Rust `ring` 本地 PKI、双向 mTLS 与 HTTPS 回源）；
-   - 三个可执行二进制为 `ferry`、`ferry-ctl` 与 `ferry-fw`（`ferry-control` 分布式集群控制面与 `ferry-keyless` 保留在 Phase 4 路线图中）。
+   - 五个可执行二进制为 `ferry`、`ferry-ctl`、`ferry-fw`、`ferry-fcgen`（MITM 证书签发，[RFC 21](21-fake-cert-generator-and-ca-isolation-design.md)）与 `ferry-keyless`（远端私钥签名，[RFC 22](22-keyless-ssl-and-ingress-key-isolation-design.md)）；后两者已在 `v0.2.0-alpha.2` 提前落地，`ferry-control` 分布式集群控制面仍保留在 Phase 4 路线图中。
 3. **WAF 引擎**：在 `crates/ferry-waf` 中实现了纯 Rust 无锁 OWASP CRS 风格异常评分引擎、JS Challenge、战时态势（`SecurityPosture`）0ms 联动与 `ferry-fw` 自动封禁。

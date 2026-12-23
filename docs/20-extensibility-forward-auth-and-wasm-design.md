@@ -3,7 +3,7 @@
 **核心结论**：Ferry **不照搬** Cloudflare Workers 式的重型边缘 Serverless 算力平台路线，也不在默认静态二进制中强绑重型 Wasm JIT 编译器；而是建立**“原生预编译 DSL 与插件 → 进程外 `ForwardAuth` / `ICAP` / `ExtProc` → 可选编译的零 JIT 轻量 Wasm 纯计算沙箱”**三层扩展梯队，在保住单二进制极简体积、`musl` 100% 静态可移植性与微秒级热路径延迟的前提下，按需满足企业私有定制扩展诉求。
 
 > [!IMPORTANT]
-> **当前落地状态（截至 `v0.2.0-alpha.1`）**：
+> **当前落地状态（截至 `v0.2.0-alpha.2`）**：
 > - **已落地可用**：**第一层（原生 Rust 14 类 `HttpPlugin` + `ferry-expr` 预编译 Condition DSL）** 与 **第二层中的 `ICAP REQMOD` 外审引擎**。
 > - **规划路线图**：第二层中的轻量 HTTP **`ForwardAuth` 插件**（规划于 `v0.2.x`）与第三层可选编译的 **`crates/ferry-wasm` 受控沙箱**（规划于 `v0.3+`）为本文档固化的架构演进规范，排在 [RFC 19](19-workstation-egress-socks5-process-and-mitm-dlp.md) 的 `:1080` SOCKS5 与本机进程归属识别之后实施。
 

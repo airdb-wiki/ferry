@@ -23,8 +23,45 @@
           "slug": "guides/reverse-proxy"
         },
         {
+          "label": "开启双向 TLS（mTLS）",
+          "slug": "guides/mtls"
+        },
+        {
+          "label": "出站代理、反 SSRF 与 Prompt DLP",
+          "slug": "guides/egress-proxy"
+        },
+        {
           "label": "热重载与回滚演练",
           "slug": "guides/reload"
+        }
+      ]
+    },
+    {
+      "label": "参考手册",
+      "items": [
+        {
+          "label": "入站配置参考",
+          "slug": "reference/ingress-config"
+        },
+        {
+          "label": "出站配置参考",
+          "slug": "reference/egress-config"
+        },
+        {
+          "label": "公共配置、Condition DSL 与管理接口",
+          "slug": "reference/config-and-dsl"
+        },
+        {
+          "label": "状态码与阶段总导航",
+          "slug": "reference/task-stages-and-reason-codes"
+        },
+        {
+          "label": "入站状态码（ING_*）",
+          "slug": "reference/ingress-stages-and-reason-codes"
+        },
+        {
+          "label": "出站状态码（EGR_*）",
+          "slug": "reference/egress-stages-and-reason-codes"
         }
       ]
     },
@@ -50,6 +87,10 @@
         {
           "label": "部署拓扑与双域流量调度",
           "slug": "23-deployment-topology-and-traffic-scheduling-design"
+        },
+        {
+          "label": "扩展性：ForwardAuth 与 Wasm 沙箱",
+          "slug": "20-extensibility-forward-auth-and-wasm-design"
         }
       ]
     },

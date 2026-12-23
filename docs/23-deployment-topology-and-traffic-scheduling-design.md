@@ -2,6 +2,15 @@
 
 > **核心目标**：系统化定义 Ferry 在生产环境中的**网络分区部署拓扑**与**双域流量调度规范**——在 **Ingress 入站域** 建立覆盖**来源地址、来源域名、来源网段、来源 ASN、来源国家**的五维分层准入体系（并与 `ferry-keyless` / WAF / GSLB 联动）；在 **Egress 出站域** 建立覆盖**固定出口 IP、固定出口网段、动态出口 IP、匿名出口 IP**的四类出口池调度与 ASN 属性治理机制（并与 `ferry-fcgen` / Anti-SSRF / MTU 治理协同）。
 
+> [!WARNING]
+> **当前落地状态（截至 `v0.2.0-alpha.2`）：本文为设计规范，第 4 节的准入与出口池字段均尚未实现。** 写入 `pre_tls_acl`、`access_policy`、`pool_tier` 等字段会被预检以 `unknown field` 拒绝；`v0.2.0-alpha.2` 及更早版本则会静默忽略，**预检通过但不产生任何拦截效果**，切勿据此认为防护已生效。
+>
+> 现阶段可用的替代能力：
+> - **Ingress**：`ip_acl` 插件（HTTP 层）、路由的 `countries` / `exclude_countries` / `regions`、Condition DSL `geo.asn`（数据来自 `[geo]` 静态 CIDR 表，不支持 MMDB）、`ssl_reject_handshake` 与 `fingerprint` 插件的 `block_domain_fronting`；
+> - **Egress**：每个出口单独定义 `direct`（`bind_ip`）、`interface` 或 `proxy_chain`（单个 `proxy_addr`），由出站策略选择。
+>
+> 字段说明见 [Ingress 配置参考](reference/ingress-config.md) 与 [Egress 配置参考](reference/egress-config.md)。
+
 ---
 
 ## 1. 生产级网络分区部署拓扑
@@ -84,7 +93,7 @@ Ingress 侧面向公网不可信流量，调度与防护的核心原则是 **「
 
 ---
 
-## 4. 声明式配置全景示例
+## 4. 声明式配置全景示例（设计草案，当前版本不可用）
 
 ### 4.1 Ingress 五维来源准入配置
 
@@ -153,7 +162,7 @@ fallback_allowed = false                       # 红线：严禁回落到企业�
 
 ## 5. 可观测性与调度排障要点
 
-### 5.1 核心 Prometheus 指标
+### 5.1 核心 Prometheus 指标（规划中）
 
 - **Ingress 来源准入**：
   - `ferry_ingress_pre_tls_blocked_total{reason="ip|cidr|asn|country|unknown_sni"}`

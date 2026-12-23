@@ -44,13 +44,19 @@
 
 | 状态值 (`reason_code`) | 默认 HTTP 状态码 | RFC 9209 `error` | 对标 `g3proxy` 状态 | 含义说明与排查方向 |
 | --- | --- | --- | --- | --- |
-| `EGR_DNS_FAILED` | `502` | `dns_error` | `UpstreamNotResolved` | `Direct` 出口解析目标域名失败（`NXDOMAIN`、DNS 超时或无可用地址记录）。核对出口节点 `/etc/resolv.conf` 与 DNS 连通性。 |
+| `EGR_DNS_FAILED` | `502` | `dns_error` | `UpstreamNotResolved` | `Direct` 出口解析目标域名失败（`NXDOMAIN`、DNS 超时或无可用地址记录）。`reason_detail` 会附带实际使用的 DNS 服务器；据此核对 `[egress.dns.*]` 或出口节点 `/etc/resolv.conf` 与 DNS 连通性。 |
 | `EGR_DIAL_CONNECT_ERR` | `502` | `connection_refused` | `UpstreamNotConnected` | 无法与目标 IP（或 `ProxyChain` 父代理地址）建立 TCP 连接（端口拒绝 `RST`、路由不可达，或 `bind_ip` 与目标 IPv4/IPv6 地址族不一致）。 |
 | `EGR_DIAL_TIMEOUT` | `504` | `connection_timeout` | `ConnectTimeout` / `UpstreamAppTimeout` | `Escaper` 拨号超出 `connect_timeout_secs` 阈值（查看 `reason_detail` 区分是 `egress direct connect timeout` 还是 `proxy_chain connect timeout`）。 |
 | `EGR_CHAIN_PARENT_REJECT` | 父代理状态码 / `502` | `http_response_error` | `UpstreamNotNegotiated` | `ProxyChain` 模式下，到父级代理的 TCP 已连通，但父级代理拒绝了 `CONNECT`（例如父代理返回 `407` 账密不符或 `403` 策略拦截）。直接查看响应头 `Proxy-Status` 第一跳确定父节点拒绝原因。 |
 | `EGR_UPSTREAM_PROTOCOL` | `502` | `http_response_error` | `InvalidUpstreamProtocol` | 明文 HTTP 或 Selective MITM 向远端服务器发送请求时协议握手失败、响应格式非法或对端提前重置连接。 |
 | `EGR_MITM_ORIGIN_TLS_ERR` | `502` | `proxy_internal_error` | `UpstreamTlsHandshakeFailed` | Selective MITM 新建回源连接时，远端 HTTPS 服务器证书未通过操作系统根证书库（或 `upstream_ca_path`）校验。 |
 | `EGR_MITM_TLS_TIMEOUT` | `504` | `proxy_internal_error` | `UpstreamTlsHandshakeTimeout` | Selective MITM 双端 TLS 握手超出 `[egress.mitm] handshake_timeout_secs`。 |
+| `EGR_MITM_CERT_AGENT_UNREACHABLE` | `502` | `proxy_internal_error` | — | 无法连接 `ferry-fcgen`：进程未启动、UDS 权限不足，或 mTLS 握手失败。 |
+| `EGR_MITM_CERT_AGENT_TIMEOUT` | `502` | `proxy_internal_error` | — | 签发请求超出 `[egress.mitm.cert_agent] timeout_ms`。 |
+| `EGR_MITM_CERT_DENIED` | `502` | `proxy_internal_error` | — | 域名被 `ferry-fcgen` 拒签：命中 `deny_domains` / Apple 护栏、泛域名或格式非法。应改为加入 `bypass_domains` 直通。 |
+| `EGR_MITM_CERT_GEN_FAILED` | `502` | `proxy_internal_error` | — | 签发过程内部失败，或 `ferry-fcgen` 工作队列已满。结合 `ferry-fcgen` 审计日志排查。 |
+
+> `EGR_MITM_CERT_*` 发生在客户端已收到 `200 Connection Established` 之后：客户端只会看到 TLS 连接中断，表中 `502` 仅记录在黑匣子里。配置 `on_error = "passthrough"` 时不产生这些状态码，而是退回密文直通并打上 `mitm:cert_err_passthrough` 标签。
 
 ### 3. 客户端接入、代理鉴权与协议异常
 

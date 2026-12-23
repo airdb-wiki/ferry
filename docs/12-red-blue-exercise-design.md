@@ -185,6 +185,6 @@ ferry-ctl drill \
 
 | 阶段 | 范围 | 状态 |
 | :--- | :--- | :--- |
-| **Phase 1（单机核心能力）** | `AtomicPosture` 四级态势切换 + Admin API + Dashboard 一键切换器；`Honeypot` 蜜罐/金丝雀/焦油坑插件；`ferry-waf` 与 `ferry-audit` 态势联动；`ferry-ctl drill` 紫军自检 CLI | 立即落地 |
+| **Phase 1（单机核心能力）** | `AtomicPosture` 四级态势切换 + Admin API + Dashboard 一键切换器；`Honeypot` 蜜罐/金丝雀/焦油坑插件；`ferry-waf` 与 `ferry-audit` 态势联动；`ferry-ctl drill` 紫军自检 CLI | 已落地（`v0.1.0`） |
 | **Phase 2（演练隔离与高交互诱捕）** | HMAC `X-Drill-Token` 演练隔离、`drill_id` 审计分轨、基于 `attacker:deceived` 标签的动态蜜罐上游牵引、HTML/JSON 演练复盘报告导出 | 规划中 |
 | **Phase 3（集群全网态势联动）** | 控制面 `ferry-control` 毫秒级全网态势广播、跨节点协同封禁同步、Egress 信标（Beaconing）与异常外泄字节突增自动告警 | 规划中 |

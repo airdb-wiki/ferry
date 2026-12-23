@@ -114,7 +114,7 @@ message ConfigAck {
 ### 5.2 权限隔离防火墙协议（`ferry-fw` Unix Socket）
 通信走本地 Unix Domain Socket（`/run/ferry/fw.sock`，权限 `0660`），采用极简 JSON-RPC 或长度前缀 Protobuf，确保 `ferry-fw` 代码量极小、易于安全审计：
 
-```json
+```jsonc
 // 批量封禁恶意 IP（直接写入 nftables Named Set，内核自动 TTL 过期）
 {"op": "ban_ips", "entries": [{"cidr": "203.0.113.42/32", "ttl_sec": 600, "action": "drop"}]}
 
@@ -123,6 +123,8 @@ message ConfigAck {
 ```
 
 ### 5.3 Keyless 私钥卸载协议（`ferry-keyless`）
+> 本节为早期草案。实际落地协议为 4 字节大端长度前缀 + JSON 帧，请求字段为 `key_id`、`scheme`、`message_b64`（传输完整待签名消息而非摘要），不兼容 Cloudflare Keyless 协议，详见 [RFC 22](22-keyless-ssl-and-ingress-key-isolation-design.md)。
+
 兼容 Cloudflare Keyless SSL 语义（借鉴 `vey-keyless`），通过 mTLS 长连接多路复用传输：
 - 请求载荷：`cert_ski`（证书 SubjectKeyIdentifier）、`signature_algorithm`（RSA-PSS / ECDSA-P256 等）、`digest`（待签名握手摘要）。
 - 响应载荷：`signature` 原始签名与错误码；边缘节点全程不接触私钥字节。

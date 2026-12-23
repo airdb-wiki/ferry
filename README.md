@@ -22,7 +22,7 @@ Ferry 在同一二进制内包含两个职责完全独立的业务域，你可�
 - **变更与上线**：[预检、热重载与回滚](docs/guides/reload.md) → [生产灰度、观测与回退](docs/guides/rollout.md)
 - **分诊与参考**：[按症状故障分诊](docs/guides/triage.md) · [`Server-Timing` 耗时拆账指南](docs/runbook-trace-and-timing-analysis.md) · [网络延迟与路由排查手册](docs/runbook-network-latency-troubleshooting.md) · [公共配置、Condition DSL 与 `:9090` API 参考](docs/reference/config-and-dsl.md)
 
-> **阅读约定**：操作指南单独列出实验前提、预期结果和退出步骤；参考手册按 Ingress、Egress 与公共底座分册编写；编号 01–20 的设计档案保留原有编号以便查阅架构演进历史，其中的设计目标、容量基线和路线图需结合实际版本与部署环境验证。
+> **阅读约定**：操作指南单独列出实验前提、预期结果和退出步骤；参考手册按 Ingress、Egress 与公共底座分册编写；编号 01–23 的设计档案保留原有编号以便查阅架构演进历史，其中的设计目标、容量基线和路线图需结合实际版本与部署环境验证；尚未（或仅部分）落地的 RFC 在文首以“当前落地状态”标注。
 
 ---
 
@@ -36,7 +36,7 @@ Ferry 在同一二进制内包含两个职责完全独立的业务域，你可�
 | 操作指南 | [反向代理：让请求到达上游](docs/guides/reverse-proxy.md) | 接入独立上游源站，对比直连、代理与直返三条路径 |
 | 操作指南 | [双向 TLS（mTLS）：客户端验签与加密回源](docs/guides/mtls.md) | 演练入站 `require`/`optional` + 按证书 CN 授权、防伪造身份头清洗、出站 mTLS 回源与双 CA 无损轮换 |
 | 操作指南 | [缓存验收：如何证明用户拿到了正确的内容](docs/guides/cache.md) | 验证公共复用、语言/租户隔离、主动失效与陈旧窗口计算 |
-| 参考手册 | [Ingress 入站域配置参考手册](docs/reference/ingress-config.md) | `[ingress.listeners.*]`（含 TLS/mTLS/`slash_mode`）、`[ingress.tenants.*]`、`[ingress.routes.*]`、`[ingress.upstreams.*]`、`[certificates.*]` 与 `[storages.*]` 全字段定义 |
+| 参考手册 | [Ingress 入站域配置参考手册](docs/reference/ingress-config.md) | `[ingress.listeners.*]`（含 TLS/mTLS/`slash_mode`）、`[ingress.tenants.*]`、`[ingress.routes.*]`、`[ingress.upstreams.*]`、`[ingress.dns.*]`、`[ingress.keyless]`、`[certificates.*]` 与 `[storages.*]` 全字段定义 |
 | 参考手册 | [Ingress 入站域任务阶段与状态码参考手册](docs/reference/ingress-stages-and-reason-codes.md) | 纯入站 `ING_*` 五大类状态码、WebSocket/SSE `close_reason`、入站 8 阶段 `StageSpan` 对照与 `stage + reason` 定责案例 |
 | 排障手册 | [Ingress 链路排障手册](docs/runbook-ingress-troubleshooting.md) | TLS/mTLS 握手直接断开、400/421 路径与域前置、403 WAF/ACL/指纹、404 路由未命中、429 限流/TPM、502/503/504 上游与多层 Ingress 级联排障 |
 
@@ -48,7 +48,7 @@ Ferry 在同一二进制内包含两个职责完全独立的业务域，你可�
 | :--- | :--- | :--- |
 | 操作指南 | [出站代理入门：跑通正向代理、反 SSRF 与 Prompt DLP](docs/guides/egress-proxy.md) | 纯 Egress 配置启动、`/api/egress/simulate` 免流量预检、域名白名单、反 SSRF `169.254.169.254` 阻断与 Prompt 密钥自动脱敏 |
 | 操作指南 | [Agent 出口：谁能阻止一次误发](docs/guides/agent-egress.md) | 梳理沙箱、Agent 宿主与外部工具三类出口控制边界及合成数据验收依据 |
-| 参考手册 | [Egress 出站域配置参考手册](docs/reference/egress-config.md) | `[egress.listeners.*]`、`[egress.policies.*]`、`[egress.escapers.*]`（`direct`/`proxy_chain`/`deny`）与 `[egress.mitm]`（Apple 三道硬豁免护栏）全字段定义 |
+| 参考手册 | [Egress 出站域配置参考手册](docs/reference/egress-config.md) | `[egress.listeners.*]`、`[egress.policies.*]`、`[egress.escapers.*]`（`direct`/`interface`/`proxy_chain`/`deny`）、`[egress.dns.*]` 与 `[egress.mitm]`（Apple 三道硬豁免护栏、`cert_agent` 远端签发）全字段定义 |
 | 参考手册 | [Egress 出站域任务阶段与状态码参考手册](docs/reference/egress-stages-and-reason-codes.md) | 纯出站 `EGR_*` 五大类状态码、隧道 `close_reason`、明文/密文/Selective MITM 三条路径阶段对照与多跳父代理（Peer）定责案例 |
 | 排障手册 | [Egress 链路排障手册](docs/runbook-egress-troubleshooting.md) | 407 代理鉴权、403 域名/端口/反 SSRF/Prompt DLP 拦截、Selective MITM 根证书信任与 Apple 硬豁免验证、IPv6 字面量、502/504 DNS 与 `ProxyChain` 故障 |
 
@@ -61,7 +61,7 @@ Ferry 在同一二进制内包含两个职责完全独立的业务域，你可�
 | 操作指南 | [变更演练：预检、热重载与回滚](docs/guides/reload.md) | 验证 `--test` 拒绝错误引用、`SIGHUP` 热切换与已知可用配置回退 |
 | 操作指南 | [生产发布：灰度、观测与回退](docs/guides/rollout.md) | 建立对照组判断 5xx 差值并按固定顺序执行生产回退 |
 | 操作指南 | [故障分诊：从症状找到手册](docs/guides/triage.md) | 先区分 Ingress 与 Egress 方向，再按 HTTP 状态码或延迟症状进入对应专册 |
-| 参考手册 | [公共底座配置、Condition DSL 与控制面接口参考](docs/reference/config-and-dsl.md) | 全局底座块（`[admin]`/`[tls]`/`[connections]`/`[fingerprint]`/`[trace]`/`[audit]`/`[streams.*]`）、插件列表、标注适用域的 Condition DSL 字典、`X-Ferry-Trace` `0..3` 与 `:9090` RBAC 权限表 |
+| 参考手册 | [公共底座配置、Condition DSL 与控制面接口参考](docs/reference/config-and-dsl.md) | 全局底座块（`[admin]`/`[tls]`/`[connections]`/`[fingerprint]`/`[trace]`/`[audit]`/`[streams.*]`）、插件列表、标注适用域的 Condition DSL 字典、`X-Ferry-Trace` `0..4` 与 `:9090` RBAC 权限表 |
 | 参考手册 | [任务生命周期阶段与状态码总导航](docs/reference/task-stages-and-reason-codes.md) | `ING_*` 与 `EGR_*` 双专册分流入口、RFC 9209 `Safe`/`Verbose` 公共脱敏规则与跨两域 `trace_id` 关联机制 |
 | 排障手册 | [`Server-Timing` 与黑匣子耗时拆账排障指南](docs/runbook-trace-and-timing-analysis.md) | 五段式耗时拆账法、HTTP/HTTPS `CONNECT` X 光染色实操、各阶段飙升根因速查表与跨跳专线 RTT 计算 |
 | 排障手册 | [网络延迟与路由路径排查手册](docs/runbook-network-latency-troubleshooting.md) | 物理 RTT/抖动/丢包判定基线、`mtr`/ASN/非对称路由与 `ss -ti` 实操，以及 Ingress（Client IP ↔ 服务器）与 Egress（代理宿主机 ↔ 目的 IP）分段排查法 |
@@ -95,7 +95,7 @@ Ferry 在同一二进制内包含两个职责完全独立的业务域，你可�
 | 18 | 公共安全 / **Ingress** | [`crates/ferry-tls` 统一 TLS、本地 PKI、双向 mTLS 与 HTTPS 回源架构设计](docs/18-zero-config-tls-and-local-ca-design.md) | 纯 Rust `ring` ECDSA P-256 本地 Root CA 与动态 SNI、X.509 到期盘点、入站/出站 mTLS 与 `scheme = "https"` 回源 |
 | 19 | **Egress** | [终端与全栈出站治理架构设计：SOCKS5、本机进程归属与 Selective MITM DLP](docs/19-workstation-egress-socks5-process-and-mitm-dlp.md) | `:1080` SOCKS5 与 `protocol = "auto"` 多协议嗅探、本机进程归属（`Cursor(4182)`）、Apple 硬豁免按域名 Selective MITM 与 Prompt DLP |
 | 20 | 公共底座 | [扩展性架构取舍与演进规范：三层扩展梯队、`ForwardAuth` 与受控轻量 Wasm 沙箱](docs/20-extensibility-forward-auth-and-wasm-design.md) | 为何不照搬 Cloudflare Workers、重型 Wasm 四大生产陷阱、`ForwardAuth` 高性价比外接鉴权与 `--features wasm` 零 JIT 受控沙箱红线 |
-| 21 | 公共安全 / **Egress** | [独立伪证书签发服务（`ferry-fcgen`）与 CA 私钥隔离架构设计](docs/21-fake-cert-generator-and-ca-isolation-design.md) | 对标 `g3fcgen` 的 `CertIssuer` 单机/集群双模态抽象、UDS/mTLS 安全传输、异步前置拉证、`Singleflight` 防击穿、`fake-cert-gen.rs` 与 `bin/ferry-fcgen` 分阶段落地 |
+| 21 | 公共安全 / **Egress** | [独立伪证书签发服务（`ferry-fcgen`）与 CA 私钥隔离架构设计](docs/21-fake-cert-generator-and-ca-isolation-design.md) | 对标 `g3fcgen` 的 `CertIssuer` 单机/集群双模态抽象、UDS/mTLS 安全传输、异步前置拉证、`Singleflight` 防击穿、`fake_cert_gen.rs` 与 `bin/ferry-fcgen` 分阶段落地 |
 | 22 | 公共安全 / **Ingress** | [Ingress 远端私钥签名卸载（`ferry-keyless` / Keyless SSL）架构设计](docs/22-keyless-ssl-and-ingress-key-isolation-design.md) | 边缘 POP 零私钥落地、与 `ferry-fcgen` 双域对称边界、`rustls` 同步 `Signer` 阻塞隔离池 + 集群共享 Session Ticket 破局、防签名预言机护栏与 HSM/KMS 扩展 |
 | 23 | 总体与双域 | [部署拓扑、Ingress 多维来源准入与 Egress 四类出口 IP 调度设计](docs/23-deployment-topology-and-traffic-scheduling-design.md) | 边缘/核心/出口池网络分区拓扑、Ingress 来源 IP/域名/网段/ASN/国家三级分层准入、Egress 固定 IP/固定网段/动态 IP/匿名 IP 及 ASN 属性池化调度 |
 
@@ -105,4 +105,7 @@ Ferry 在同一二进制内包含两个职责完全独立的业务域，你可�
 
 Ferry 融合了 [Nginx](https://nginx.org/)（阶段化状态机与流式/缓冲切换）、[BFE](https://github.com/bfenetworks/bfe)（多租户与两级 GSLB / Condition DSL）、[GoEdge](https://github.com/TeaOSLab)（多层缓存与隔离防火墙 `ferry-fw`）、[VEY / G3](https://github.com/VEY-OSS/vey)（`Listener → Policy/Audit → Escaper` 出站三段式抽象与阶段状态模型）、[Pingap](https://github.com/vicanso/pingap)（Rust 内存安全插件管线与热重载）及 [Gately](https://github.com/wangwanjie/gately)（单二进制开箱即用体验）六大项目的设计思想。
 
-源码仓库 [airdb/ferry](https://github.com/airdb/ferry)（本地路径 `/opt/src/github.com/airdb/ferry`）已发布 **`v0.1.0`** 并推进 **`v0.2.0-alpha.1`**（20 Crates + 3 Binaries：`ferry`、`ferry-ctl`、`ferry-fw`），Ingress 入站域、Egress 出站域（含按域名 Selective HTTPS MITM + Apple 三道硬豁免护栏 + AI Prompt DLP）及公共安全/长连接/TLS/指纹/观测底座均已落地并配套端到端测试。
+源码仓库 [airdb/ferry](https://github.com/airdb/ferry) 已发布 **`v0.1.0`**，当前推进至 **`v0.2.0-alpha.2`**（20 Crates + 5 Binaries：`ferry`、`ferry-ctl`、`ferry-fw`、`ferry-fcgen`、`ferry-keyless`）：
+
+- **已落地**：Ingress 入站域、Egress 出站域（含按域名 Selective HTTPS MITM + Apple 三道硬豁免护栏 + AI Prompt DLP）、公共安全/长连接/TLS/指纹/观测底座，以及 `ferry-fcgen` 与 `ferry-keyless` 的核心链路、双域自定义 DNS 解析器和网卡出口绑定。
+- **尚未落地**：`:1080` SOCKS5 与本机进程归属（[RFC 19](docs/19-workstation-egress-socks5-process-and-mitm-dlp.md)）、`ForwardAuth` 与 Wasm 沙箱（[RFC 20](docs/20-extensibility-forward-auth-and-wasm-design.md)）、Pre-TLS 五维准入与出口 IP 池化调度（[RFC 23](docs/23-deployment-topology-and-traffic-scheduling-design.md)），以及 HSM/KMS 后端与集群控制面 `ferry-control`。

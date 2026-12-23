@@ -38,8 +38,24 @@
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `cert_path` | `String` | 服务端证书链 PEM 文件路径（自动纳入 `GET /api/tls/status` 与 `ferry_tls_cert_days_remaining` 到期监控） |
-| `key_path` | `String` | 私钥 PEM 文件路径（支持 PKCS#8 / SEC1 EC / PKCS#1 RSA） |
+| `key_path` | `String` | 私钥 PEM 文件路径（支持 PKCS#8 / SEC1 EC / PKCS#1 RSA）；`keyless = true` 时**禁止填写**，其余情况必填 |
 | `domains` | `Vec<String>` | 绑定的精确域名或泛域名（如 `["api.example.com", "*.shop.example.com"]`） |
+| `keyless` | `Bool` | 默认 `false`；设为 `true` 时本节点不持有私钥，握手签名委托给 `[ingress.keyless]` 指定的 `ferry-keyless` |
+| `key_id` | `Option<String>` | `ferry-keyless` 上登记的密钥标识；省略时使用证书配置名 |
+
+#### 远端签名集群（`[ingress.keyless]`）
+
+任一证书设置 `keyless = true` 时必须配置（设计见 [RFC 22](../22-keyless-ssl-and-ingress-key-isolation-design.md)）。
+
+| 字段 | 类型 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `endpoints` | `Vec<String>` | 必填 | 如 `["https://keyless-1.internal:9445"]` 或 `["unix:///run/ferry/keyless.sock"]`；轮询并依次故障转移 |
+| `ca_cert_path` | `Option<String>` | `None` | 校验 `ferry-keyless` 服务端证书的 CA；端点使用 TLS 时必填。明文 TCP 端点仅允许回环地址 |
+| `client_cert_path` / `client_key_path` | `Option<String>` | `None` | 本节点的 mTLS 客户端证书与私钥，须成对配置 |
+| `timeout_ms` | `u64` | `300` | 单端点签名超时（毫秒） |
+| `max_concurrent_handshakes` | `usize` | `512` | 全节点并发远端签名上限（所有监听器共享），超出立即失败 |
+
+> **TLS 1.2 客户端**：`ferry-keyless` 默认只签 TLS 1.3 握手（`require_tls13_context_prefix = true`），TLS 1.2 握手会被拒签。建议在对应监听器显式设置 `tls_min_version = "1.3"`。
 
 ### 2. 多级缓存池（`[storages.<name>]`）
 
@@ -101,6 +117,7 @@
 | 字段 | 类型 / 取值 | 默认值 | 说明 |
 | --- | --- | --- | --- |
 | `lb` | `"swrr" \| "wlc" \| "consistent_hash" \| "priority_failover"` | `"swrr"` | 平滑加权轮询、加权最小连接、一致性哈希或按 `failover_order` 确定性优先级故障转移 |
+| `resolver` | `Option<String>` | `None` | 引用的 `[ingress.dns.<name>]`；省略时若存在 `[ingress.dns.resolver]` 则自动使用，否则走系统 DNS |
 | `consistent_hash_key` | `Option<String>` | `None` | `lb = "consistent_hash"` 时的哈希键维度：`"client_ip"`、`"path"` 或 `"header:<Header-Name>"` |
 | `scheme` | `"http" \| "https"` | `"http"` | `"https"` 开启加密回源（同时支持 WebSocket `wss://` 升级、HTTPS Keep-Alive 连接池复用与 HTTPS 主动探活） |
 | `tls_sni` | `Option<String>` | 自动推导 | 回源握手 `SNI`；未设时按 `tls_sni` → 子集群/实例 `host_override` → `addr` 主机名推导（`targets` 写裸 IP 访问 HTTPS 源站时建议显式指定） |
@@ -119,5 +136,11 @@
 
 ### 3. `type = "static_fs"`（本地静态文件服务）
 - 字段：`root`（本地根目录路径）、`index`（默认首页文件名，默认 `"index.html"`）、`spa_fallback`（可选，单页前端应用未命中静态路径时回退的文件名，如 `"index.html"`）。
+
+---
+
+## 六、自定义回源 DNS：`[ingress.dns.<name>]`
+
+解析上游 `targets` 中的域名，字段（`servers`、`timeout_ms`、`cache_ttl_secs`、`strategy`）及默认值与 [`[egress.dns.<name>]`](egress-config.md#五自定义出站-dnsegressdnsname) 完全一致，适用于 HTTP/HTTPS 与 WebSocket 回源。
 
 相关文档：[本地入门](../guides/quickstart.md) · [反向代理实操](../guides/reverse-proxy.md) · [双向 TLS 指南](../guides/mtls.md) · [Ingress 状态码与阶段手册](ingress-stages-and-reason-codes.md) · [Ingress 排障手册](../runbook-ingress-troubleshooting.md)。

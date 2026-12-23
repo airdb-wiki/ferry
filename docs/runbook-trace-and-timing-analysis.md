@@ -306,6 +306,7 @@ ferry-ctl trace <trace_id> --admins http://corp-bj:9090,http://dmz-hk:9090 --adm
 ferry-ctl trace-token --secret "env://FERRY_TRACE_SECRET" --level 1
 ferry-ctl trace-token --secret "env://FERRY_TRACE_SECRET" --level 2
 ferry-ctl trace-token --secret "env://FERRY_TRACE_SECRET" --level 3
+ferry-ctl trace-token --secret "env://FERRY_TRACE_SECRET" --level 4
 ```
 
 ### 方式三：`ferry-ctl tap` 零常态开销实时流式抓包（无需业务改 Header）

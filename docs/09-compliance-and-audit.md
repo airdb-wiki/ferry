@@ -177,6 +177,9 @@ message AuditResponse {
 
 ## 7. 声明式配置示例（TOML）
 
+> [!NOTE]
+> 本节为设计草案，含尚未实现的字段（如 `redact_patterns`），直接使用会被配置预检拒绝。可用字段以 [公共底座配置参考](reference/config-and-dsl.md) 为准。
+
 ```toml
 # 1. 内置异步留痕与防篡改脱敏审计
 [plugins.audit_log_default]

@@ -55,6 +55,8 @@
 | `ING_FP_DOMAIN_FRONTING` | `421` | `access_denied` | `InvalidClientProtocol`（域前置） | 客户端 TLS 握手 `SNI` 与 HTTP `Host` 头不一致，阻断域前置绕过。 |
 
 > **注：TLS 握手层直接断开**（如入站 `client_auth = "require"` 未带客户端证书、`ssl_reject_handshake = true` 未知 SNI）发生在 HTTP 解析之前，不会产生 HTTP 状态码，排查方法见 [Ingress 排障手册 §2.0](../runbook-ingress-troubleshooting.md#20-https--双向-mtls-握手阶段直接失败无任何-http-状态码返回)。
+>
+> **Keyless 签名失败同样发生在握手阶段**：`ING_TLS_KEYLESS_UNREACHABLE`（端点不可达）、`ING_TLS_KEYLESS_TIMEOUT`（超出 `timeout_ms`）、`ING_TLS_KEYLESS_DENIED`（`key_id` 未登记、客户端 CN 未授权、签名算法被禁或 TLS 1.2 握手）、`ING_TLS_KEYLESS_OVERLOADED`（并发签名或服务端队列已满）与 `ING_TLS_KEYLESS_ERROR`（服务端签名失败）不会出现在 HTTP 响应或黑匣子中，但会写入边缘节点的 `WARN` 日志（`ingress keyless TLS handshake failed`），并计入 `ferry_trace_reason_total{direction="ingress",code="ING_TLS_KEYLESS_*"}`。进一步排查可查看 `ferry-keyless` 的签名审计日志，或用 `ferry-ctl cert test-keyless --endpoint <addr> --key-id <id>` 复现。
 
 ### 4. 路由、安全策略、配额与外审拦截
 
@@ -77,7 +79,7 @@
 | 状态值 (`reason_code`) | 默认 HTTP 状态码 | RFC 9209 `error` | 含义说明 |
 | --- | --- | --- | --- |
 | `ING_AUDIT_ICAP_FAIL_CLOSED` | `503` | `proxy_internal_error` | 外部 ICAP 审计服务不可达且配置为 `fail_closed`（或处于 `Wartime`/`Lockdown` 强制闭合态势）。 |
-| `ING_PLUGIN_ERR` · `ING_PLUGIN_SHORTCIRCUIT` | `500` / 插件状态码 | `proxy_internal_error` | 插件运行异常或自定义插件短路返回。 |
+| `ING_PLUGIN_SHORTCIRCUIT` | 插件状态码 | `proxy_internal_error` | 未单独归类的插件短路返回了响应。 |
 | `ING_INTERNAL_ERR` | `500` | `proxy_internal_error` | 未归类内部异常，结合 `request_id` 检索运行日志。 |
 
 ---

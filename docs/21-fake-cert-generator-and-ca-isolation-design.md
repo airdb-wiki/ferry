@@ -4,11 +4,18 @@
 >
 > > **双域边界提示**：本文聚焦 **Egress 出站域** 的动态伪证书签发（隔离内部 MITM CA 私钥）；针对 **Ingress 入站域** 边缘卸载生产 HTTPS 且要求“业务私钥不出核心机房/HSM”的场景，请参阅配套设计的 [RFC 22：Ingress 远端私钥签名卸载（`ferry-keyless`）架构设计](22-keyless-ssl-and-ingress-key-isolation-design.md)。两者共享底层安全通信与签名抽象，但运行进程与私钥边界严格分离。
 
+> [!IMPORTANT]
+> **当前落地状态（截至 `v0.2.0-alpha.2`）**：
+> - **已落地可用**：独立 `bin/ferry-fcgen`（UDS / TCP / mTLS 传输、有界队列、签发审计日志、`/healthz` 与 `/metrics`）、`CertAgent` 双模态签发、缓存与负缓存、`Singleflight` 合并、`on_error` 策略，以及 `ferry-ctl cert test-fcgen`。实际可用字段以 [Egress 配置参考](reference/egress-config.md) 为准。
+> - **尚未落地**：HTTP/2 与 HMAC-UDP 传输（实际协议为 4 字节长度前缀 + JSON 帧）、`key_rotate_secs` / `per_cert_key` / `workers.threads`、CA `key_path` 的 `env://` 与 `file://` 引用（目前只接受普通文件路径）、后台预热续签、熔断摘除、KMS/HSM，以及按 `caller_id` 审计。
+> - **可观测性差异**：代理侧 `ferry_mitm_cert_*` 计数器可从 `:9090/metrics` 抓取，但尚无延迟直方图；签发侧仅有 `ferry_fcgen_sign_requests_total` 与 `ferry_fcgen_worker_queue_depth`。
+> - **安全提醒**：`ferry-fcgen` 监听 TCP 时强制 mTLS，缺少 `tls_cert_path`、`tls_key_path` 或 `client_ca_path` 会拒绝启动；仅回环地址可用 `allow_insecure_tcp = true` 开启明文调试。`v0.2.0-alpha.2` 及更早版本**没有**此强制，请自行确认配置齐全。
+
 ---
 
 ## 1. 背景与现状审视：为什么 Ferry 需要独立的 `ferry-fcgen`？
 
-在 `v0.2.0-alpha.1` 中，Ferry 已在 [RFC 18](18-zero-config-tls-and-local-ca-design.md) 与 [RFC 19](19-workstation-egress-socks5-process-and-mitm-dlp.md) 落地了按域名 Selective HTTPS MITM + AI Prompt DLP：当前由 `ferry-egress` 进程内直接调用 `crates/ferry-tls` 的 `AutoTlsRuntime`（本地 Root CA + 有界 256 条 `DashMap` 缓存）同步签发叶证书。
+以下为立项时（`v0.2.0-alpha.1`）的状况：Ferry 已在 [RFC 18](18-zero-config-tls-and-local-ca-design.md) 与 [RFC 19](19-workstation-egress-socks5-process-and-mitm-dlp.md) 落地了按域名 Selective HTTPS MITM + AI Prompt DLP：当前由 `ferry-egress` 进程内直接调用 `crates/ferry-tls` 的 `AutoTlsRuntime`（本地 Root CA + 有界 256 条 `DashMap` 缓存）同步签发叶证书。
 
 这套内置方案在**单机工作站 / 本地开发机 / 小规模 PoC** 场景下零配置且体验极佳，但进入**生产级企业出口集群**后，会面临四个结构性瓶颈：
 
@@ -48,14 +55,14 @@ flowchart TB
         MITM["ferry-egress/src/mitm.rs<br/>1. PrefixedStream 嗅探 ClientHello SNI<br/>2. Apple / bypass_domains 硬豁免检查"]
         AGENT["CertAgent (crates/ferry-tls/src/cert_agent.rs)<br/>L1: 有界 LRU + TTL 缓存 (Arc&lt;CertifiedKey&gt;)<br/>L2: Singleflight 同域名并发合并"]
         TRAIT{"CertIssuer 模式"}
-        INPROC["InProcessIssuer<br/>(单机/工作站默认)<br/>直接调用 fake-cert-gen.rs"]
+        INPROC["InProcessIssuer<br/>(单机/工作站默认)<br/>直接调用 fake_cert_gen.rs"]
         REMOTE["RemoteFcgenIssuer<br/>(生产集群推荐)<br/>UDS / mTLS 长连接客户端"]
     end
 
     subgraph FcgenService["bin/ferry-fcgen (独立伪证书签发进程 · CA 安全边界)"]
         FE["Frontend 接入层<br/>Unix Domain Socket (0600)<br/>或 mTLS TCP/HTTP2 (客户端证书鉴权)"]
         GUARD["签发安全护栏<br/>合法域名校验 · 拒绝通配符注入<br/>拒绝 bypass 域名 · 速率限制 · 独立审计"]
-        POOL["CPU Worker Pool<br/>(spawn_blocking 隔离线程池)<br/>ferry-tls/src/fake-cert-gen.rs"]
+        POOL["CPU Worker Pool<br/>(spawn_blocking 隔离线程池)<br/>ferry-tls/src/fake_cert_gen.rs"]
         CA["受限中间 CA (Intermediate CA)<br/>支持 NameConstraints 域名范围约束<br/>或外部 KMS / Vault / PKCS#11 HSM"]
     end
 
@@ -87,7 +94,7 @@ sequenceDiagram
     else L1 缓存未命中
         A->>A: Singleflight 合并同域名并发请求
         A->>F: SignRequest { host: sni, ip_sans, ttl } (UDS / mTLS)
-        F->>F: 安全护栏校验 + Worker Pool (fake-cert-gen.rs) 实时签发
+        F->>F: 安全护栏校验 + Worker Pool (fake_cert_gen.rs) 实时签发
         F-->>A: SignResponse { cert_chain_der, leaf_key_der, not_after }
         A->>A: 写入 LRU 缓存并唤醒所有等待该 SNI 的协程
         A-->>E: 返回 Arc<CertifiedKey>
@@ -108,7 +115,7 @@ sequenceDiagram
 
 保持与 `bin/ferry`、`bin/ferry-ctl`、`bin/ferry-fw` 一致的多二进制架构：
 
-- **`crates/ferry-tls/src/fake-cert-gen.rs`**：抽离纯粹的伪证书构建逻辑（基于 `ring` ECDSA P-256 + RFC 5280 DER 编码器），同时被 `InProcessIssuer` 与 `bin/ferry-fcgen` 复用，避免两套签发代码分叉。
+- **`crates/ferry-tls/src/fake_cert_gen.rs`**：抽离纯粹的伪证书构建逻辑（基于 `ring` ECDSA P-256 + RFC 5280 DER 编码器），同时被 `InProcessIssuer` 与 `bin/ferry-fcgen` 复用，避免两套签发代码分叉。
 - **`crates/ferry-tls/src/cert_agent.rs`**：定义异步 `CertIssuer` Trait、有界 LRU + TTL 缓存、`Singleflight` 防击穿协调器，以及 `InProcessIssuer` / `RemoteFcgenIssuer` 双实现。
 - **`bin/ferry-fcgen`**：独立的轻量级守护进程，**不依赖** `ferry-ingress`、`ferry-egress`、`ferry-waf`、`ferry-cache` 等任何数据面 Crate，仅依赖 `ferry-tls`、`ferry-config`、`tokio` 与 `tracing`，将攻击面与二进制体积压到最小。
 
@@ -151,7 +158,7 @@ protect_apple_services = true
 # 新增：伪证书签发代理配置（省略时默认 mode = "in_process"，保持单机零配置体验）
 [egress.mitm.cert_agent]
 mode = "remote"                        # "in_process" (默认) | "remote"
-transport = "uds"                      # "uds" | "mtls"
+transport = "uds"                      # "uds" | "mtls" | "tcp"（明文，仅限调试）
 endpoints = ["unix:///run/ferry/fcgen.sock"]
 # 跨主机集群示例：
 # transport = "mtls"
@@ -170,25 +177,29 @@ on_error = "fail_closed"               # "fail_closed" (安全优先，默认) |
 
 ```toml
 [server]
-listen = "unix:///run/ferry/fcgen.sock" # 或 "0.0.0.0:9443" (需开启 mTLS)
+listen = "unix:///run/ferry/fcgen.sock" # 或 "0.0.0.0:9443"（必须同时配置下方三项开启 mTLS）
+# tls_cert_path  = "/etc/ferry-fcgen/server.crt"
+# tls_key_path   = "/etc/ferry-fcgen/server.key"
+# client_ca_path = "/etc/ferry-fcgen/clients-ca.crt"
 socket_mode = "0600"                    # 仅限 UDS：限制同用户/同组访问
 metrics_addr = "127.0.0.1:9444"         # 独立 Prometheus /metrics 与 /healthz
 
 [ca]
 cert_path = "/etc/ferry-fcgen/intermediate-ca.crt"
-key_path  = "/etc/ferry-fcgen/intermediate-ca.key" # 支持 env:// 与 file://，后续扩展 kms://
+key_path  = "/etc/ferry-fcgen/intermediate-ca.key" # 普通文件路径；env:// / file:// / kms:// 尚未支持
 # 可选：签发侧硬性禁止域名（双保险）
 deny_domains = ["*.apple.com", "*.icloud.com", "*.gov"]
 
 [cert_policy]
 leaf_ttl_secs = 3600                    # 叶证书有效期（默认 1 小时，可下调至 300s）
 not_before_skew_secs = 300              # 向前容错 5 分钟，防客户端时钟偏移
-key_rotate_secs = 300                   # 周期轮换叶证书生成密钥
-per_cert_key = false                    # true = 每张证书独立 P-256 密钥
+# 规划中（尚未实现，启用会被预检拒绝）：
+# key_rotate_secs = 300                 # 周期轮换叶证书生成密钥
+# per_cert_key = false                  # true = 每张证书独立 P-256 密钥
 allow_wildcards = false                 # 默认禁止动态签发泛域名
 
 [workers]
-threads = 4                             # 独立 CPU 签发线程池大小
+# threads = 4                           # 规划中（尚未实现）
 max_queue_depth = 1024                  # 队列满时快速拒绝（Backpressure），防止 OOM
 ```
 
@@ -225,19 +236,20 @@ max_queue_depth = 1024                  # 队列满时快速拒绝（Backpressur
 | 观察位置 | 异常标识 / `reason_code` | 常见触发原因 | 排查与处置建议 |
 | :--- | :--- | :--- | :--- |
 | 黑匣子 / 任务日志 | `EGR_MITM_CERT_AGENT_UNREACHABLE` | `ferry-fcgen` 未启动、UDS 路径权限拒绝或 mTLS 证书握手失败 | 检查 `ferry-fcgen` 进程存活、`/run/ferry/fcgen.sock` 属主与 `0600` 权限，或核对 `client_cert_path` 是否过期 |
-| 黑匣子 / 任务日志 | `EGR_MITM_CERT_AGENT_TIMEOUT` | 高并发下 `ferry-fcgen` CPU 打满、队列积压超 `timeout_ms` 或跨机网络抖动 | 查看 `ferry_fcgen_worker_queue_depth` 与 `ferry_mitm_cert_cache_hits_total`，适当调大 `cache_capacity` 或扩容 `workers.threads` |
+| 黑匣子 / 任务日志 | `EGR_MITM_CERT_AGENT_TIMEOUT` | `ferry-fcgen` 响应超出 `timeout_ms` 或跨机网络抖动 | 查看 `ferry_fcgen_worker_queue_depth`，适当调大 `timeout_ms` / `cache_capacity` 或增加端点 |
+| 黑匣子 / 任务日志 | `EGR_MITM_CERT_GEN_FAILED` | 签发内部错误，或 `ferry-fcgen` 队列达到 `max_queue_depth` | 查看 `ferry-fcgen` 审计日志；队列满时调大 `max_queue_depth` 或增加端点 |
 | 黑匣子 / 任务日志 | `EGR_MITM_CERT_DENIED` | 目标域名命中 `ferry-fcgen` 侧 `deny_domains` 或格式非法（如通配符注入） | 核对目标域名是否应加入 `ferry` 侧 `bypass_domains` 走密文直通 |
 | 客户端 TLS 报错 | `certificate is not yet valid` | 客户端与 `ferry-fcgen` 宿主机时钟偏移超过 `not_before_skew_secs` | 校准 NTP 时钟，并检查 `not_before_skew_secs` 是否过小（建议 ≥ 300s） |
 
 > [!NOTE]
-> 当 `on_error = "fail_closed"`（默认）时，上述远端签发故障会直接中止 MITM 握手并返回明确 `EGR_MITM_CERT_*` 原因码，确保敏感流量不会在审计失效时被静默放行；若业务优先保障连通性，可在非强合规场景配置 `on_error = "passthrough"`，自动降级为 L4 密文直通并触发告警指标。
+> 当 `on_error = "fail_closed"`（默认）时，上述远端签发故障会直接中止 MITM 握手并返回明确 `EGR_MITM_CERT_*` 原因码，确保敏感流量不会在审计失效时被静默放行；若业务优先保障连通性，可在非强合规场景配置 `on_error = "passthrough"`，自动降级为 L4 密文直通（该连接不做 DLP 检查，黑匣子打上 `mitm:cert_err_passthrough` 标签）。
 
 ---
 
 ## 8. 分阶段实施路线图
 
 1. **Phase 1 — 内核抽离与异步无阻塞重构（低风险、不破坏现有行为）**
-   - 将叶证书动态签发逻辑规范化抽离至 `crates/ferry-tls/src/fake-cert-gen.rs`；
+   - 将叶证书动态签发逻辑规范化抽离至 `crates/ferry-tls/src/fake_cert_gen.rs`；
    - 在 `crates/ferry-tls/src/cert_agent.rs` 引入异步 `CertIssuer` Trait、`InProcessIssuer`、有界 LRU+TTL 缓存（替代当前固定 256 条 `DashMap`）与 `Singleflight` 并发合并；
    - 改造 `ferry-egress/src/mitm.rs`，在 `peek_tls_client_hello` 拿到真实 SNI 后异步 `cert_agent.fetch(sni).await`，消除同步 `ResolvesServerCert` 阻塞。
 2. **Phase 2 — 独立二进制 `bin/ferry-fcgen` 落地**

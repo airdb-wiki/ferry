@@ -2,6 +2,13 @@
 
 > **核心目标**：面向边缘 CDN、第三方不可信 POP 节点、多租户 SaaS 边缘接入及金融合规（“TLS 私钥不出核心机房/HSM”）场景，设计独立的 Ingress 远端私钥签名服务 **`ferry-keyless`**（`bin/ferry-keyless`）。边缘 `ferry` 节点仅持有公开证书链（`.crt`）而**零私钥落地**，完整 TLS 握手时仅将待签名摘要经 mTLS 发往 `ferry-keyless` 获取签名结果；同时针对 Ferry 底层 **`rustls` 同步 `Signer` 接口**提出可落地的工程破局方案，并配合集群共享 Session Ticket 将 80%~90% 复连留在边缘本地消化。
 
+> [!IMPORTANT]
+> **当前落地状态（截至 `v0.2.0-alpha.2`）**：
+> - **已落地可用**：独立 `bin/ferry-keyless`、边缘侧 `KeylessSigningKey` 与常驻连接池、TLS 1.3 上下文校验、客户端 CN 白名单、签名算法白名单、签名审计日志，以及 `ferry-ctl cert test-keyless`。实际可用字段以 [Ingress 配置参考](reference/ingress-config.md) 为准。
+> - **尚未落地**：集群共享 Session Ticket（STEK）、HSM / KMS / Vault 后端、`max_signs_per_sec` 限流、Pre-TLS 来源准入（见 [RFC 23](23-deployment-topology-and-traffic-scheduling-design.md)）。在 STEK 落地前，不应按“80%~90% 复连留在边缘”估算签名容量。
+> - **可观测性差异**：边缘侧可从 `:9090/metrics` 抓取 `ferry_ingress_keyless_sign_total{result}` 与 `ferry_ingress_keyless_pool_reused_total`，尚无 `key_id` 标签与延迟直方图；签名失败写入 `WARN` 日志与 `ferry_trace_reason_total`，但不进入黑匣子。
+> - **安全提醒**：① 监听 TCP 时强制 mTLS，仅回环地址可用 `allow_insecure_tcp = true` 开启明文调试；② `allowed_clients` 为空会拒绝启动，放行所有客户端需显式写 `["*"]`，UDS 客户端标识为 `uds-local`；③ 边缘侧使用 TLS 端点时必须配置 `ca_cert_path`。`v0.2.0-alpha.2` 及更早版本**没有**这三项强制，请自行确认配置齐全。
+
 ---
 
 ## 1. 背景与适用边界：什么时候需要 `ferry-keyless`？
@@ -160,8 +167,7 @@ client_ca_path = "/etc/ferry-keyless/edge-clients-ca.crt"
 metrics_addr = "127.0.0.1:9446"
 
 [security]
-require_tls13_context_prefix = true    # 强制校验 TLS 1.3 CertificateVerify 上下文
-allow_tls12_rsa_decrypt = false        # 严禁 RSA 静态解密，免疫 Bleichenbacher 攻击
+require_tls13_context_prefix = true    # 强制校验 TLS 1.3 CertificateVerify 上下文（TLS 1.2 握手会被拒签）
 allowed_schemes = [
   "ecdsa_nistp256_sha256",
   "ecdsa_nistp384_sha384",
@@ -169,10 +175,9 @@ allowed_schemes = [
 ]
 
 [keys.bank-prod-ecdsa-2026]
-backend = "file"                       # "file" | "pkcs11" | "kms"
 key_path = "file:///etc/ferry-keyless/keys/bank-prod.key"
 allowed_clients = ["edge-pop-hk-*", "edge-pop-sg-*"]
-max_signs_per_sec = 2000
+# 规划中（尚未实现，启用会被预检拒绝）：backend = "pkcs11" | "kms"、max_signs_per_sec
 ```
 
 ---
@@ -208,7 +213,8 @@ max_signs_per_sec = 2000
 | :--- | :--- | :--- |
 | `ING_TLS_KEYLESS_UNREACHABLE` | 客户端 TLS 握手直接重置/断开 | 边缘到核心区专线中断、mTLS 客户端证书过期或 `ferry-keyless` 不可达；检查双活端点健康状态 |
 | `ING_TLS_KEYLESS_TIMEOUT` | 完整握手耗时飙升至 `timeout_ms` 后失败 | 跨机房 RTT 抖动或后端 HSM/KMS 签名排队；对比 `ferry_ingress_keyless_sign_duration_seconds` 与 `ferry_keyless_backend_duration_seconds` 定责 |
-| `ING_TLS_KEYLESS_DENIED` | 边缘节点签名被核心区拒绝 | `client_cn` 不在 `allowed_clients` 白名单、或客户端协商了被禁用的弱算法 |
+| `ING_TLS_KEYLESS_DENIED` | 边缘节点签名被核心区拒绝 | `key_id` 未登记、`client_cn` 不在 `allowed_clients` 白名单、客户端协商了被禁用的算法，或使用 TLS 1.2 握手 |
+| `ING_TLS_KEYLESS_ERROR` | 核心区签名执行失败 | 私钥与证书不匹配或签名线程异常，查看 `ferry-keyless` 日志 |
 | `ING_TLS_KEYLESS_OVERLOADED` | 高并发新连接握手被边缘快速拒绝 | 突发握手洪峰打满 `max_concurrent_handshakes`、Session Ticket 复用率骤降（检查集群 STEK 同步），或 Pre-TLS 来源拦截未生效导致扫描流量击穿到 Keyless 层 |
 
 ---
